@@ -1,0 +1,15 @@
+{
+  "entity.rpduel.blue_fighter": "المحارب الأزرق",
+  "entity.rpduel.gray_fighter": "المحارب الرمادي",
+  "screen.rpduel.choose": "مين يفوز؟",
+  "screen.rpduel.no_escape": "ما فيه هروب...",
+  "button.rpduel.blue": "الأزرق",
+  "button.rpduel.gray": "الرمادي",
+  "button.rpduel.escape": "هروب",
+  "msg.rpduel.blue_wins": "فاز المحارب الأزرق!",
+  "msg.rpduel.gray_wins": "فاز المحارب الرمادي!",
+  "msg.rpduel.chosen_by": "القرار كان بيد %s",
+  "msg.rpduel.started": "بدأت المعركة! بعد %s ثانية بتختار مين يفوز.",
+  "msg.rpduel.stopped": "تم إيقاف المعركة.",
+  "msg.rpduel.already_running": "فيه معركة شغالة. اكتب /duel stop أول."
+}

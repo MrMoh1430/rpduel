@@ -1,0 +1,15 @@
+{
+  "entity.rpduel.blue_fighter": "Blue Fighter",
+  "entity.rpduel.gray_fighter": "Gray Fighter",
+  "screen.rpduel.choose": "Who wins?",
+  "screen.rpduel.no_escape": "There is no escape...",
+  "button.rpduel.blue": "Blue",
+  "button.rpduel.gray": "Gray",
+  "button.rpduel.escape": "Escape",
+  "msg.rpduel.blue_wins": "The Blue Fighter wins!",
+  "msg.rpduel.gray_wins": "The Gray Fighter wins!",
+  "msg.rpduel.chosen_by": "Decided by %s",
+  "msg.rpduel.started": "The duel has begun! In %s seconds you choose the winner.",
+  "msg.rpduel.stopped": "Duel stopped.",
+  "msg.rpduel.already_running": "A duel is already running. Use /duel stop first."
+}

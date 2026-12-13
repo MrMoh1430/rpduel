@@ -1,0 +1,25 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="rpduel"
+version="1.0.0"
+displayName="RP Duel"
+description='''
+Roleplay duel: the Blue and Gray fighters battle while you watch, then you decide who wins. Escape is not an option...
+'''
+
+[[dependencies.rpduel]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.rpduel]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"
