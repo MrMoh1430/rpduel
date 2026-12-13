@@ -74,6 +74,7 @@ public final class Cutscene {
             case CutscenePacket.END -> stop();
             case CutscenePacket.KILL -> { stop(); redAfter = 30; fadeAfter = 0; }
             case CutscenePacket.GIFT -> giftTicks = 70;
+            case CutscenePacket.HUNT -> { stopMusic(); begin(mc); phase = CutscenePacket.HUNT; tick = 0; flash = 3; }
             default -> {}
         }
     }
@@ -118,8 +119,8 @@ public final class Cutscene {
 
     private static boolean bothFrozen() {
         LivingEntity b = fighter(blueId), g = fighter(grayId);
-        return b instanceof net.minecraft.world.entity.Mob mb && g instanceof net.minecraft.world.entity.Mob mg
-                && mb.isNoAi() && mg.isNoAi();
+        return b instanceof com.rpduel.entity.DuelFighter fb && g instanceof com.rpduel.entity.DuelFighter fg
+                && fb.getAnim() == com.rpduel.entity.DuelFighter.A_LOCK && fg.getAnim() == com.rpduel.entity.DuelFighter.A_LOCK;
     }
 
     private static LivingEntity fighter(int id) {
@@ -282,6 +283,20 @@ public final class Cutscene {
                 Vec3 pos = w.add(Math.cos(ang) * r, Mth.lerp(q, 0.7F, 2.8F), Math.sin(ang) * r);
                 return new Shot(pos, w.add(0, 1.3, 0), 60F, 0F);
             }
+            case CutscenePacket.HUNT -> { // first person: they both turn... and come for you
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.player == null) return null;
+                Vec3 eye = mc.player.getEyePosition(pt);
+                if (t < 31) {
+                    float k = ease(t / 30F);
+                    return new Shot(eye, mid.add(0, 1.6, 0), Mth.lerp(k, 70F, 40F), 0F);
+                }
+                LivingEntity near = blue;
+                if (near == null || (gray != null && gray.distanceToSqr(mc.player) < near.distanceToSqr(mc.player))) near = gray;
+                Vec3 head = near != null ? near.getEyePosition(pt) : mid.add(0, 1.6, 0);
+                float run = Math.min(1F, (t - 31) / 8F);
+                return new Shot(eye, head, Mth.lerp(run, 40F, 82F), (float) Math.sin(t * 0.7F) * 2F);
+            }
             default -> { return null; }
         }
     }
@@ -414,7 +429,8 @@ public final class Cutscene {
         // vignette, stronger in tense moments
         boolean tense = phase == CutscenePacket.STANDOFF || freezeTicks > 0
                 || (phase == CutscenePacket.FINALE && t >= 7 && t < STRIKE)
-                || (phase == CutscenePacket.FINALE && t >= APPROACH && winnerId == grayId);
+                || (phase == CutscenePacket.FINALE && t >= APPROACH && winnerId == grayId)
+                || phase == CutscenePacket.HUNT;
         float vig = tense ? 0.95F : 0.6F;
         com.mojang.blaze3d.systems.RenderSystem.enableBlend();
         g.setColor(1F, 1F, 1F, vig);

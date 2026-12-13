@@ -23,9 +23,9 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.projectile.FireworkRocketEntity;
 import net.minecraft.world.item.ItemStack;
@@ -40,93 +40,108 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 
+import static com.rpduel.entity.DuelFighter.*;
+
 /**
- * Server-side director of the duel. Timeline:
- * INTRO (4s, posing + lightning) -> FIGHTING (choreographed moves) -> STANDOFF (frozen, viewer chooses)
- * -> FINISHED (final blow, celebration, fireworks) -> removed.
+ * Server-side choreographer. The fighters have no AI: every tick this class places them on a
+ * scripted path (in "arena" coordinates along the line between them) and triggers keyframe
+ * animations, particles and sounds on exact frames.
  */
 public final class DuelManager {
     private DuelManager() {}
 
     public static final int CHOICE_BLUE = 0;
     public static final int CHOICE_GRAY = 1;
+    public static final int CHOICE_ESCAPE = 2;
 
     public static final int INTRO_TICKS = 120;
-    public static final int FINALE_TICKS = 170;
-    private static final int STRIKE_TICK = 30;
-    private static final int HIT_STOP = 10;
-    private static final int APPROACH_TICK = 76;
     private static final int CHOICE_DELAY = 45;
+    private static final int APPROACH_TICK = 76;
+
+    private static final int M_CIRCLE = 0, M_CLASH = 1, M_COMBO = 2, M_JUMP = 3, M_SPIN = 4, M_EXCHANGE = 5, M_KNOCKDOWN = 6;
+    private static final int[] ATTACKS = {M_CLASH, M_COMBO, M_JUMP, M_SPIN, M_EXCHANGE, M_KNOCKDOWN};
+    private static final int[] DURATION = {36, 40, 44, 40, 36, 48, 44};
 
     private static final RandomSource RNG = RandomSource.create();
 
-    private enum State { INTRO, FIGHTING, STANDOFF, FINISHED }
+    private enum State { INTRO, FIGHTING, STANDOFF, FINISHED, HUNT }
 
     private static final class Duel {
         final UUID viewer;
         final ResourceKey<Level> dimension;
-        final UUID blue;
-        final UUID gray;
-        final int blueNet;
-        final int grayNet;
+        final UUID[] ids = new UUID[2];
+        final int blueNet, grayNet;
         final int durationTicks;
         int ticks;
-        int moveCooldown = 10;
-        int hitStop;
+        State state = State.INTRO;
+
+        // arena frame
+        Vec3 center;
+        double angle, angle0;
+        final double[] s = new double[2], l = new double[2], h = new double[2];
+        final double[] s0 = new double[2], l0 = new double[2];
+
+        // current move
+        int move = -1, moveT, lastAttack = -1, movesDone;
+        int a = 0;          // attacker index (0 blue, 1 gray)
+        int circleDir = 1;
+        int dodgeSign = 1;
+
+        // finale
+        int winner = -1;
         int arrived = -1;
         boolean leaving;
-        Vec3 hitPushBlue = Vec3.ZERO;
-        Vec3 hitPushGray = Vec3.ZERO;
-        boolean choiceSent;
-        State state = State.INTRO;
-        UUID winner;
-        UUID loser;
+        Vec3 leaveDir;
 
         Duel(UUID viewer, ResourceKey<Level> dimension, DuelFighter blue, DuelFighter gray, int durationTicks) {
             this.viewer = viewer;
             this.dimension = dimension;
-            this.blue = blue.getUUID();
-            this.gray = gray.getUUID();
+            this.ids[0] = blue.getUUID();
+            this.ids[1] = gray.getUUID();
             this.blueNet = blue.getId();
             this.grayNet = gray.getId();
             this.durationTicks = durationTicks;
         }
+
+        Vec3 axis() { return new Vec3(Math.cos(angle), 0, Math.sin(angle)); }
+        Vec3 perp() { return new Vec3(-Math.sin(angle), 0, Math.cos(angle)); }
+        Vec3 world(int i) { return center.add(axis().scale(s[i])).add(perp().scale(l[i])).add(0, h[i], 0); }
+        void snap() { System.arraycopy(s, 0, s0, 0, 2); System.arraycopy(l, 0, l0, 0, 2); angle0 = angle; }
     }
 
-    /** Active duels, keyed by the viewer who will choose the winner. */
     private static final Map<UUID, Duel> DUELS = new HashMap<>();
 
     public static boolean hasDuel(ServerPlayer viewer) {
         return DUELS.containsKey(viewer.getUUID());
     }
 
-    // ------------------------------------------------------------------ start / stop
+    // ================================================================== start / stop
 
     public static void start(ServerPlayer viewer, int seconds) {
         ServerLevel level = viewer.serverLevel();
         Vec3 look = viewer.getLookAngle().multiply(1, 0, 1);
         if (look.lengthSqr() < 1.0E-4) look = new Vec3(0, 0, 1);
         look = look.normalize();
-        Vec3 side = new Vec3(-look.z, 0, look.x);
-        Vec3 center = viewer.position().add(look.scale(6.0));
-        Vec3 bluePos = center.add(side.scale(3.0));
-        Vec3 grayPos = center.subtract(side.scale(3.0));
 
         DuelFighter blue = ModEntities.BLUE_FIGHTER.get().create(level);
         DuelFighter gray = ModEntities.GRAY_FIGHTER.get().create(level);
         if (blue == null || gray == null) return;
-        blue.moveTo(bluePos.x, viewer.getY(), bluePos.z, 0, 0);
-        gray.moveTo(grayPos.x, viewer.getY(), grayPos.z, 0, 0);
-        for (DuelFighter f : new DuelFighter[]{blue, gray}) {
-            f.equipForDuel();
-            f.setNoAi(true);
-        }
-        face(blue, gray);
-        face(gray, blue);
-        level.addFreshEntity(blue);
-        level.addFreshEntity(gray);
 
         Duel duel = new Duel(viewer.getUUID(), level.dimension(), blue, gray, seconds * 20);
+        duel.center = viewer.position().add(look.scale(6.0));
+        Vec3 side = new Vec3(-look.z, 0, look.x);
+        duel.angle = Math.atan2(-side.z, -side.x); // axis points from Blue to Gray
+        duel.s[0] = -3.0;
+        duel.s[1] = 3.0;
+
+        for (DuelFighter f : new DuelFighter[]{blue, gray}) {
+            f.equipForDuel();
+            f.moveTo(duel.center.x, duel.center.y, duel.center.z, 0, 0);
+        }
+        level.addFreshEntity(blue);
+        level.addFreshEntity(gray);
+        placeBoth(duel, blue, gray);
+
         DUELS.put(viewer.getUUID(), duel);
         sendCutscene(viewer, duel, CutscenePacket.START, duel.durationTicks);
     }
@@ -144,7 +159,7 @@ public final class DuelManager {
         DUELS.clear();
     }
 
-    // ------------------------------------------------------------------ main loop
+    // ================================================================== main loop
 
     public static void tick(MinecraftServer server) {
         Iterator<Duel> it = DUELS.values().iterator();
@@ -152,51 +167,53 @@ public final class DuelManager {
             Duel duel = it.next();
             ServerLevel level = server.getLevel(duel.dimension);
             if (level == null) { it.remove(); continue; }
-            DuelFighter blue = fighter(level, duel.blue);
-            DuelFighter gray = fighter(level, duel.gray);
+            DuelFighter[] f = {fighter(level, duel.ids[0]), fighter(level, duel.ids[1])};
             ServerPlayer viewer = server.getPlayerList().getPlayer(duel.viewer);
             duel.ticks++;
 
-            if (duel.state != State.FINISHED && (blue == null || gray == null || viewer == null)) {
+            boolean scripted = duel.state == State.FINISHED || duel.state == State.HUNT;
+            if (!scripted && (f[0] == null || f[1] == null || viewer == null)) {
                 if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
                 removeFighters(server, duel);
                 it.remove();
                 continue;
             }
 
-            switch (duel.state) {
-                case INTRO -> tickIntro(duel, level, blue, gray);
-                case FIGHTING -> tickFight(duel, level, blue, gray, viewer);
-                case STANDOFF -> {
-                    if (!duel.choiceSent && duel.ticks >= CHOICE_DELAY) {
-                        duel.choiceSent = true;
-                        ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new OpenChoicePacket());
-                    }
-                }
-                case FINISHED -> {
-                    if (tickFinale(duel, level, viewer)) {
-                        removeFighters(server, duel);
-                        it.remove();
-                    }
-                }
+            boolean done = switch (duel.state) {
+                case INTRO -> { tickIntro(duel, level, f[0], f[1]); yield false; }
+                case FIGHTING -> { tickFight(duel, level, f[0], f[1], viewer); yield false; }
+                case STANDOFF -> { tickStandoff(duel, f[0], f[1], viewer); yield false; }
+                case FINISHED -> tickFinale(duel, level, f, viewer);
+                case HUNT -> tickHunt(duel, level, f, viewer);
+            };
+            if (done) {
+                removeFighters(server, duel);
+                it.remove();
             }
         }
     }
 
+    // ================================================================== intro
+
     private static void tickIntro(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray) {
         int t = duel.ticks;
+        if (t == 1) { blue.playAnim(A_STANCE); gray.playAnim(A_STANCE); }
         if (t == 42) entrance(level, blue);
         if (t == 82) entrance(level, gray);
-        if (t == 62) blue.swing(InteractionHand.MAIN_HAND, true);
-        if (t == 102) gray.swing(InteractionHand.MAIN_HAND, true);
+        if (t == 60) { blue.playAnim(A_SPIN); sound(level, blue.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1F, 1.2F); }
+        if (t == 78) blue.playAnim(A_STANCE);
+        if (t == 100) { gray.playAnim(A_OVERHEAD); }
+        if (t == 105) {
+            sound(level, gray.position(), SoundEvents.ANVIL_LAND, 0.4F, 0.6F);
+            particles(level, ParticleTypes.CRIT, gray.position().add(duel.axis().scale(-1.2)), 15, 0.2, 0.1, 0.2, 0.3);
+        }
+        placeBoth(duel, blue, gray);
         if (t >= INTRO_TICKS) {
-            for (DuelFighter f : new DuelFighter[]{blue, gray}) f.setNoAi(false);
-            blue.setTarget(gray);
-            gray.setTarget(blue);
-            Vec3 mid = blue.position().add(gray.position()).scale(0.5);
+            Vec3 mid = duel.center;
             level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 3.0F, 1.0F);
             duel.state = State.FIGHTING;
             duel.ticks = 0;
+            beginMove(duel, M_CIRCLE, blue, gray);
         }
     }
 
@@ -211,301 +228,557 @@ public final class DuelManager {
         particles(level, ParticleTypes.LARGE_SMOKE, f.position().add(0, 0.5, 0), 20, 0.5, 0.4, 0.5, 0.02);
     }
 
+    // ================================================================== fight choreography
+
+    private static void beginMove(Duel duel, int move, DuelFighter blue, DuelFighter gray) {
+        duel.move = move;
+        duel.moveT = 0;
+        duel.a = RNG.nextInt(2);
+        duel.circleDir = RNG.nextBoolean() ? 1 : -1;
+        duel.dodgeSign = RNG.nextBoolean() ? 1 : -1;
+        duel.snap();
+        if (move != M_CIRCLE) duel.lastAttack = move;
+    }
+
+    private static int nextMove(Duel duel) {
+        duel.movesDone++;
+        if (duel.movesDone % 3 == 0) return M_CIRCLE;
+        int m;
+        do { m = ATTACKS[RNG.nextInt(ATTACKS.length)]; } while (m == duel.lastAttack);
+        return m;
+    }
+
     private static void tickFight(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray, ServerPlayer viewer) {
-        if (duel.hitStop > 0) {
-            if (--duel.hitStop == 0) releaseClash(duel, level, blue, gray);
-            return;
+        DuelFighter[] f = {blue, gray};
+        runMove(duel, level, f);
+        duel.moveT++;
+        if (duel.moveT >= DURATION[duel.move]) {
+            for (int i = 0; i < 2; i++) duel.h[i] = 0;
+            if (duel.ticks >= duel.durationTicks) {
+                // Time's up: both stagger back, exhausted. The standoff begins.
+                duel.state = State.STANDOFF;
+                duel.ticks = 0;
+                duel.snap();
+                blue.playAnim(A_EXHAUSTED);
+                gray.playAnim(A_EXHAUSTED);
+                Vec3 mid = duel.center;
+                level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3.0F, 0.6F);
+                level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.WARDEN_HEARTBEAT, SoundSource.HOSTILE, 2.0F, 0.8F);
+                sendCutscene(viewer, duel, CutscenePacket.STANDOFF, 0);
+            } else {
+                beginMove(duel, nextMove(duel), blue, gray);
+            }
         }
-        if (duel.ticks < duel.durationTicks) {
-            if (blue.getTarget() != gray) blue.setTarget(gray);
-            if (gray.getTarget() != blue) gray.setTarget(blue);
-            choreograph(duel, level, blue, gray);
-            return;
-        }
-        // Time's up: wait until both land (max 1s), then freeze for the standoff.
-        boolean landed = blue.onGround() && gray.onGround();
-        if (!landed && duel.ticks < duel.durationTicks + 20) {
-            blue.setTarget(null);
-            gray.setTarget(null);
-            return;
-        }
-        freeze(blue, gray);
-        Vec3 mid = blue.position().add(gray.position()).scale(0.5);
-        level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3.0F, 0.6F);
-        level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.WARDEN_HEARTBEAT, SoundSource.HOSTILE, 2.0F, 0.8F);
-        duel.state = State.STANDOFF;
-        duel.ticks = 0;
-        sendCutscene(viewer, duel, CutscenePacket.STANDOFF, 0);
+        placeBoth(duel, blue, gray);
     }
 
-    /** Random cinematic moves: leaps, sword clashes, dodges and combos. */
-    private static void choreograph(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray) {
-        if (--duel.moveCooldown > 0) return;
-        duel.moveCooldown = 20 + RNG.nextInt(22);
+    /** One choreographed exchange. a = attacker, d = defender, sg = direction from a toward d. */
+    private static void runMove(Duel duel, ServerLevel level, DuelFighter[] f) {
+        int t = duel.moveT;
+        int a = duel.a, d = 1 - a;
+        double sg = a == 0 ? 1 : -1;
+        double[] s = duel.s, l = duel.l, h = duel.h, s0 = duel.s0, l0 = duel.l0;
+        DuelFighter A = f[a], D = f[d];
 
-        DuelFighter atk = RNG.nextBoolean() ? blue : gray;
-        DuelFighter def = atk == blue ? gray : blue;
-        Vec3 d = def.position().subtract(atk.position());
-        Vec3 flat = new Vec3(d.x, 0, d.z);
-        double dist = flat.length();
-        Vec3 dir = dist < 1.0E-3 ? new Vec3(1, 0, 0) : flat.scale(1.0 / dist);
-        Vec3 perp = new Vec3(-dir.z, 0, dir.x);
-        Vec3 mid = atk.position().add(def.position()).scale(0.5).add(0, 1.2, 0);
-
-        int move = RNG.nextInt(4);
-        if (dist > 4.5) move = 1;
-
-        switch (move) {
-            case 0 -> { // CLASH: swords meet, sparks fly, both are thrown back
-                if (dist > 3.2) { leap(level, atk, dir, dist); break; }
-                // Swords lock: freeze frame (hit-stop), then both explode apart.
-                atk.swing(InteractionHand.MAIN_HAND, true);
-                def.swing(InteractionHand.MAIN_HAND, true);
-                particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
-                particles(level, ParticleTypes.CRIT, mid, 20, 0.1, 0.1, 0.1, 0.2);
-                sound(level, mid, SoundEvents.ANVIL_LAND, 0.6F, 1.8F);
-                sound(level, mid, SoundEvents.WARDEN_SONIC_CHARGE, 0.8F, 1.6F);
-                Vec3 atkPush = dir.scale(-0.8).add(0, 0.32, 0);
-                Vec3 defPush = dir.scale(0.8).add(0, 0.32, 0);
-                duel.hitPushBlue = atk == blue ? atkPush : defPush;
-                duel.hitPushGray = atk == blue ? defPush : atkPush;
-                for (DuelFighter f : new DuelFighter[]{blue, gray}) {
-                    f.setTarget(null);
-                    f.getNavigation().stop();
-                    push(f, Vec3.ZERO);
-                    f.setNoAi(true);
+        switch (duel.move) {
+            case M_CIRCLE -> {
+                if (t == 0) { f[0].playAnim(A_STEP); f[1].playAnim(A_STEP); }
+                float k = ease(t / 36F);
+                duel.angle = duel.angle0 + Math.toRadians(80) * k * duel.circleDir;
+                s[0] = Mth.lerp(k, s0[0], -2.3); s[1] = Mth.lerp(k, s0[1], 2.3);
+                l[0] = Mth.lerp(k, l0[0], 0); l[1] = Mth.lerp(k, l0[1], 0);
+                if (t == 35) { f[0].playAnim(A_STANCE); f[1].playAnim(A_STANCE); }
+            }
+            case M_CLASH -> {
+                if (t == 0) { f[0].playAnim(A_DASH); f[1].playAnim(A_DASH); sound(level, duel.center, SoundEvents.PLAYER_ATTACK_SWEEP, 1F, 0.7F); }
+                if (t <= 8) {
+                    float k = ease(t / 8F);
+                    s[0] = Mth.lerp(k, s0[0], -0.6); s[1] = Mth.lerp(k, s0[1], 0.6);
+                    l[0] = Mth.lerp(k, l0[0], 0); l[1] = Mth.lerp(k, l0[1], 0);
                 }
-                duel.hitStop = HIT_STOP;
+                if (t == 8) {
+                    f[0].playAnim(A_LOCK); f[1].playAnim(A_LOCK);
+                    Vec3 mid = midpoint(duel);
+                    particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
+                    particles(level, ParticleTypes.CRIT, mid, 25, 0.1, 0.1, 0.1, 0.3);
+                    sound(level, mid, SoundEvents.ANVIL_LAND, 0.7F, 1.8F);
+                    sound(level, mid, SoundEvents.WARDEN_SONIC_CHARGE, 0.8F, 1.6F);
+                }
+                if (t > 8 && t < 26) {
+                    double push = Math.sin(t * 0.9) * 0.08;
+                    s[0] = -0.6 + push; s[1] = 0.6 + push;
+                    if (t % 4 == 0) particles(level, ParticleTypes.ELECTRIC_SPARK, midpoint(duel), 8, 0.1, 0.1, 0.1, 0.25);
+                }
+                if (t == 26) {
+                    f[0].playAnim(A_HIT); f[1].playAnim(A_HIT);
+                    Vec3 mid = midpoint(duel);
+                    particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
+                    particles(level, ParticleTypes.EXPLOSION, mid, 1, 0, 0, 0, 0);
+                    particles(level, ParticleTypes.CRIT, mid, 50, 0.2, 0.2, 0.2, 0.9);
+                    particles(level, ParticleTypes.LAVA, mid, 8, 0.1, 0.1, 0.1, 0);
+                    sound(level, mid, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.2F, 0.7F);
+                    sound(level, mid, SoundEvents.GENERIC_EXPLODE, 0.4F, 1.6F);
+                    duel.snap();
+                }
+                if (t > 26 && t <= 34) {
+                    float k = ease((t - 26) / 8F);
+                    s[0] = Mth.lerp(k, s0[0], -2.8); s[1] = Mth.lerp(k, s0[1], 2.8);
+                    h[0] = h[1] = Math.sin(Math.PI * k) * 0.6;
+                }
+                if (t == 34) { f[0].playAnim(A_STANCE); f[1].playAnim(A_STANCE); h[0] = h[1] = 0; }
             }
-            case 1 -> leap(level, atk, dir, dist);
-            case 2 -> { // DODGE: defender dashes sideways, attacker swings at air
-                atk.swing(InteractionHand.MAIN_HAND, true);
-                push(def, perp.scale(RNG.nextBoolean() ? 0.85 : -0.85).add(0, 0.25, 0));
-                particles(level, ParticleTypes.CLOUD, def.position().add(0, 0.2, 0), 12, 0.3, 0.1, 0.3, 0.05);
-                particles(level, ParticleTypes.SWEEP_ATTACK, atk.position().add(dir.scale(1.2)).add(0, 1.1, 0), 1, 0, 0, 0, 0);
-                sound(level, mid, SoundEvents.PLAYER_ATTACK_NODAMAGE, 1.0F, 1.2F);
+            case M_COMBO -> {
+                if (t == 0) A.playAnim(A_DASH);
+                if (t <= 4) {
+                    s[a] = Mth.lerp(ease(t / 4F), s0[a], s[d] - sg * 1.7);
+                    l[a] = Mth.lerp(ease(t / 4F), l0[a], l[d]);
+                }
+                int[] strikes = {4, 16, 28};
+                int[] anims = {A_SLASH, A_OVERHEAD, A_THRUST};
+                for (int i = 0; i < 3; i++) {
+                    if (t == strikes[i]) {
+                        A.playAnim(anims[i]);
+                        D.playAnim(A_BLOCK);
+                        sound(level, A.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 0.9F, 0.9F + i * 0.15F);
+                    }
+                    if (t == strikes[i] + 5) spark(level, midpoint(duel), 0.9F + i * 0.2F);
+                }
+                if (t > 4 && t < 28) { // pressing forward, defender giving ground
+                    s[a] += sg * 0.05;
+                    s[d] += sg * 0.05;
+                }
+                if (t == 33) {
+                    D.playAnim(A_HIT);
+                    damage(level, D, A, 3F);
+                    Vec3 hit = D.position().add(0, 1.1, 0);
+                    particles(level, ParticleTypes.SWEEP_ATTACK, hit, 1, 0, 0, 0, 0);
+                    particles(level, ParticleTypes.CRIT, hit, 30, 0.3, 0.4, 0.3, 0.6);
+                    sound(level, hit, SoundEvents.PLAYER_ATTACK_CRIT, 1.2F, 0.9F);
+                }
+                if (t > 33 && t <= 40) {
+                    s[d] += sg * 0.23;
+                    h[d] = Math.sin(Math.PI * (t - 33) / 7.0) * 0.4;
+                }
+                if (t == 41) { A.playAnim(A_STANCE); D.playAnim(A_STANCE); h[d] = 0; }
             }
-            default -> { // COMBO: a clean critical hit
-                if (dist > 3.5) { leap(level, atk, dir, dist); break; }
-                atk.swing(InteractionHand.MAIN_HAND, true);
-                def.hurt(level.damageSources().mobAttack(atk), 1.5F);
-                Vec3 hit = def.position().add(0, 1.1, 0);
-                particles(level, ParticleTypes.SWEEP_ATTACK, hit, 2, 0.2, 0.2, 0.2, 0);
-                particles(level, ParticleTypes.CRIT, hit, 30, 0.3, 0.4, 0.3, 0.5);
-                particles(level, ParticleTypes.DAMAGE_INDICATOR, hit, 6, 0.2, 0.3, 0.2, 0.1);
-                sound(level, hit, SoundEvents.PLAYER_ATTACK_CRIT, 1.0F, 1.0F);
-                sound(level, hit, SoundEvents.PLAYER_ATTACK_STRONG, 1.0F, 0.9F);
-                push(def, dir.scale(0.6).add(0, 0.25, 0));
+            case M_JUMP -> {
+                if (t == 0) A.playAnim(A_JUMP);
+                if (t == 4) {
+                    duel.snap();
+                    particles(level, ParticleTypes.CLOUD, A.position(), 15, 0.3, 0.05, 0.3, 0.08);
+                    sound(level, A.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1F, 0.6F);
+                }
+                if (t > 4 && t <= 18) {
+                    float k = (t - 4) / 14F;
+                    s[a] = Mth.lerp(ease(k), s0[a], s0[d] - sg * 0.4);
+                    h[a] = Math.sin(Math.PI * k) * 2.8;
+                }
+                if (t == 12) D.playAnim(duel.dodgeSign > 0 ? A_DODGE_L : A_DODGE_R);
+                if (t > 12 && t <= 18) l[d] = Mth.lerp(ease((t - 12) / 6F), l0[d], duel.dodgeSign * 1.7);
+                if (t == 18) {
+                    h[a] = 0;
+                    A.playAnim(A_SLAM);
+                    Vec3 p = duel.world(a);
+                    particles(level, ParticleTypes.EXPLOSION, p, 1, 0, 0, 0, 0);
+                    particles(level, ParticleTypes.CLOUD, p, 40, 1.0, 0.05, 1.0, 0.12);
+                    particles(level, ParticleTypes.CRIT, p.add(0, 0.3, 0), 30, 0.8, 0.1, 0.8, 0.5);
+                    sound(level, p, SoundEvents.GENERIC_EXPLODE, 0.6F, 0.8F);
+                    sound(level, p, SoundEvents.ANVIL_LAND, 0.5F, 0.5F);
+                }
+                if (t == 24) { D.playAnim(A_STEP); A.playAnim(A_STEP); duel.snap(); }
+                if (t > 24 && t <= 36) {
+                    float k = ease((t - 24) / 12F);
+                    l[d] = Mth.lerp(k, l0[d], 0);
+                    s[a] = Mth.lerp(k, s0[a], s0[d] - sg * 2.3);
+                }
+                if (t == 37) { A.playAnim(A_STANCE); D.playAnim(A_STANCE); }
+            }
+            case M_SPIN -> {
+                if (t == 0) A.playAnim(A_DASH);
+                if (t <= 6) s[a] = Mth.lerp(ease(t / 6F), s0[a], s0[d] - sg * 1.5);
+                if (t == 6) { A.playAnim(A_SPIN); D.playAnim(A_BLOCK); sound(level, A.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1F, 0.8F); }
+                if (t == 14) {
+                    D.playAnim(A_HIT);
+                    damage(level, D, A, 3F);
+                    spark(level, midpoint(duel), 0.8F);
+                    particles(level, ParticleTypes.SWEEP_ATTACK, midpoint(duel), 2, 0.2, 0.1, 0.2, 0);
+                    sound(level, midpoint(duel), SoundEvents.PLAYER_ATTACK_CRIT, 1F, 1F);
+                    duel.snap();
+                }
+                if (t > 14 && t <= 22) {
+                    float k = ease((t - 14) / 8F);
+                    s[d] = Mth.lerp(k, s0[d], s0[d] + sg * 2.0);
+                    h[d] = Math.sin(Math.PI * k) * 0.5;
+                }
+                if (t == 22) { A.playAnim(A_STANCE); h[d] = 0; }
+                if (t == 24) { D.playAnim(A_STANCE); A.playAnim(A_STEP); duel.snap(); }
+                if (t > 24 && t <= 36) s[a] = Mth.lerp(ease((t - 24) / 12F), s0[a], s0[d] - sg * 2.3);
+                if (t == 37) A.playAnim(A_STANCE);
+            }
+            case M_EXCHANGE -> {
+                if (t == 0) { f[0].playAnim(A_STEP); f[1].playAnim(A_STEP); }
+                if (t <= 6) {
+                    float k = ease(t / 6F);
+                    double mid = (s0[0] + s0[1]) / 2;
+                    s[0] = Mth.lerp(k, s0[0], mid - 0.75); s[1] = Mth.lerp(k, s0[1], mid + 0.75);
+                }
+                for (int i = 0; i < 6; i++) {
+                    int T = 6 + i * 6;
+                    int striker = (i % 2 == 0) ? a : d;
+                    double dirS = striker == 0 ? 1 : -1;
+                    if (t == T) {
+                        f[striker].playAnim(i / 2 % 2 == 0 ? A_SLASH : A_OVERHEAD);
+                        f[1 - striker].playAnim(A_BLOCK);
+                    }
+                    if (t > T && t <= T + 6) { s[0] += dirS * 0.025; s[1] += dirS * 0.025; }
+                    if (t == T + 4) spark(level, midpoint(duel), 0.9F + RNG.nextFloat() * 0.6F);
+                }
+                if (t == 42) { f[0].playAnim(A_STEP); f[1].playAnim(A_STEP); duel.snap(); }
+                if (t > 42) {
+                    float k = ease((t - 42) / 6F);
+                    double mid = (s0[0] + s0[1]) / 2;
+                    s[0] = Mth.lerp(k, s0[0], mid - 2.3); s[1] = Mth.lerp(k, s0[1], mid + 2.3);
+                }
+                if (t == 47) { f[0].playAnim(A_STANCE); f[1].playAnim(A_STANCE); }
+            }
+            case M_KNOCKDOWN -> {
+                if (t == 0) A.playAnim(A_DASH);
+                if (t <= 5) s[a] = Mth.lerp(ease(t / 5F), s0[a], s0[d] - sg * 1.4);
+                if (t == 5) A.playAnim(A_THRUST);
+                if (t == 10) {
+                    D.playAnim(A_FLY_BACK);
+                    damage(level, D, A, 4F);
+                    Vec3 hit = D.position().add(0, 1.1, 0);
+                    particles(level, ParticleTypes.FLASH, hit, 1, 0, 0, 0, 0);
+                    particles(level, ParticleTypes.CRIT, hit, 40, 0.3, 0.4, 0.3, 0.8);
+                    sound(level, hit, SoundEvents.PLAYER_ATTACK_STRONG, 1.2F, 0.8F);
+                    sound(level, hit, SoundEvents.PLAYER_ATTACK_CRIT, 1.2F, 0.7F);
+                    duel.snap();
+                }
+                if (t > 10 && t <= 20) {
+                    float k = (t - 10) / 10F;
+                    s[d] = Mth.lerp(out(k), s0[d], s0[d] + sg * 3.5);
+                    h[d] = Math.sin(Math.PI * k) * 1.0;
+                }
+                if (t == 16) A.playAnim(A_STANCE);
+                if (t == 20) {
+                    h[d] = 0;
+                    D.playAnim(A_GETUP);
+                    particles(level, ParticleTypes.CLOUD, D.position(), 20, 0.5, 0.05, 0.5, 0.06);
+                    sound(level, D.position(), SoundEvents.PLAYER_BIG_FALL, 1F, 0.8F);
+                }
+                if (t == 30) { A.playAnim(A_STEP); duel.snap(); }
+                if (t > 30) s[a] = Mth.lerp(ease((t - 30) / 13F), s0[a], s0[d] - sg * 2.3);
+                if (t == 38) D.playAnim(A_STANCE);
+                if (t == 43) A.playAnim(A_STANCE);
+            }
+            default -> {
             }
         }
     }
 
-    private static void releaseClash(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray) {
-        Vec3 mid = blue.position().add(gray.position()).scale(0.5).add(0, 1.2, 0);
-        for (DuelFighter f : new DuelFighter[]{blue, gray}) f.setNoAi(false);
-        push(blue, duel.hitPushBlue);
-        push(gray, duel.hitPushGray);
-        blue.setTarget(gray);
-        gray.setTarget(blue);
-        particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
-        particles(level, ParticleTypes.EXPLOSION, mid, 1, 0, 0, 0, 0);
-        particles(level, ParticleTypes.CRIT, mid, 50, 0.2, 0.2, 0.2, 0.9);
-        particles(level, ParticleTypes.ENCHANTED_HIT, mid, 30, 0.3, 0.3, 0.3, 0.6);
-        particles(level, ParticleTypes.LAVA, mid, 8, 0.1, 0.1, 0.1, 0.0);
-        sound(level, mid, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.2F, 0.7F);
-        sound(level, mid, SoundEvents.GENERIC_EXPLODE, 0.4F, 1.6F);
-        duel.moveCooldown = 25;
+    // ================================================================== standoff + choice
+
+    private static void tickStandoff(Duel duel, DuelFighter blue, DuelFighter gray, ServerPlayer viewer) {
+        float k = ease(Math.min(1F, duel.ticks / 20F));
+        double mid = (duel.s0[0] + duel.s0[1]) / 2;
+        duel.s[0] = Mth.lerp(k, duel.s0[0], mid - 2.2);
+        duel.s[1] = Mth.lerp(k, duel.s0[1], mid + 2.2);
+        duel.l[0] = Mth.lerp(k, duel.l0[0], 0);
+        duel.l[1] = Mth.lerp(k, duel.l0[1], 0);
+        placeBoth(duel, blue, gray);
+        if (duel.ticks == CHOICE_DELAY) {
+            ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new OpenChoicePacket());
+        }
     }
 
-    private static void leap(ServerLevel level, DuelFighter atk, Vec3 dir, double dist) {
-        double power = Math.min(1.15, dist * 0.22 + 0.35);
-        push(atk, dir.scale(power).add(0, 0.45, 0));
-        atk.swing(InteractionHand.MAIN_HAND, true);
-        particles(level, ParticleTypes.CLOUD, atk.position().add(0, 0.1, 0), 15, 0.3, 0.05, 0.3, 0.06);
-        sound(level, atk.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1.0F, 0.8F);
-    }
-
-    // ------------------------------------------------------------------ choice + finale
-
-    /** Called when the viewer presses Blue or Gray. */
+    /** Called when the viewer presses Blue, Gray or the red Walk Away button. */
     public static void choose(ServerPlayer viewer, int choice) {
         Duel duel = DUELS.get(viewer.getUUID());
-        if (duel == null || duel.state != State.STANDOFF || !duel.choiceSent) return;
+        if (duel == null || duel.state != State.STANDOFF || duel.ticks < CHOICE_DELAY) return;
         ServerLevel level = viewer.getServer().getLevel(duel.dimension);
         if (level == null) return;
-        DuelFighter blue = fighter(level, duel.blue);
-        DuelFighter gray = fighter(level, duel.gray);
+        DuelFighter blue = fighter(level, duel.ids[0]);
+        DuelFighter gray = fighter(level, duel.ids[1]);
         if (blue == null || gray == null) return;
 
-        boolean blueWins = choice == CHOICE_BLUE;
-        DuelFighter winner = blueWins ? blue : gray;
-        DuelFighter loser = blueWins ? gray : blue;
-        duel.winner = winner.getUUID();
-        duel.loser = loser.getUUID();
-        duel.state = State.FINISHED;
         duel.ticks = 0;
-        winner.setNoAi(false);
-        winner.setTarget(null);
-        sendCutscene(viewer, duel, CutscenePacket.FINALE, winner.getId());
+        duel.snap();
+        if (choice == CHOICE_ESCAPE) {
+            duel.state = State.HUNT;
+            blue.playAnim(A_STARE);
+            gray.playAnim(A_STARE);
+            sendCutscene(viewer, duel, CutscenePacket.HUNT, 0);
+            return;
+        }
+        duel.winner = choice == CHOICE_BLUE ? 0 : 1;
+        duel.state = State.FINISHED;
+        sendCutscene(viewer, duel, CutscenePacket.FINALE, duel.winner == 0 ? duel.blueNet : duel.grayNet);
     }
 
-    /** @return true when the finale is over. */
-    private static boolean tickFinale(Duel duel, ServerLevel level, ServerPlayer viewer) {
+    // ================================================================== finale
+
+    private static boolean tickFinale(Duel duel, ServerLevel level, DuelFighter[] f, ServerPlayer viewer) {
         int t = duel.ticks;
-        DuelFighter winner = fighter(level, duel.winner);
-        Entity loserEntity = level.getEntity(duel.loser);
-        DuelFighter loser = loserEntity instanceof DuelFighter f ? f : null;
-        boolean blueWins = winner != null && winner.isBlue();
+        int w = duel.winner, lo = 1 - w;
+        double sg = w == 0 ? 1 : -1;
+        DuelFighter W = f[w], L = f[lo];
+        double[] s = duel.s, h = duel.h, s0 = duel.s0;
 
-        if (t == 1 && winner != null && loser != null) {
-            Vec3 d = loser.position().subtract(winner.position());
-            Vec3 flat = new Vec3(d.x, 0, d.z);
-            double dist = flat.length();
-            Vec3 dir = dist < 1.0E-3 ? new Vec3(1, 0, 0) : flat.scale(1.0 / dist);
-            push(winner, dir.scale(Math.min(1.3, dist * 0.25 + 0.2)).add(0, 0.42, 0));
-            particles(level, ParticleTypes.CLOUD, winner.position(), 20, 0.3, 0.05, 0.3, 0.08);
-            sound(level, winner.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1.0F, 0.6F);
+        if (W == null) {
+            if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+            return true;
         }
+        boolean blueWins = W.isBlue();
 
-        if (t == 7 && winner != null && loser != null) {
-            // Bullet time: freeze both mid-motion while the camera circles the moment.
-            for (DuelFighter f : new DuelFighter[]{winner, loser}) {
-                push(f, Vec3.ZERO);
-                f.setNoAi(true);
+        // --- the final strike (arena coordinates) ---
+        if (t < APPROACH_TICK) {
+            if (t == 1) {
+                W.playAnim(A_DASH);
+                sound(level, W.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1F, 0.6F);
+                particles(level, ParticleTypes.CLOUD, W.position(), 20, 0.3, 0.05, 0.3, 0.08);
             }
-            winner.swing(InteractionHand.MAIN_HAND, true);
-            sound(level, winner.position(), SoundEvents.WARDEN_SONIC_CHARGE, 1.5F, 0.6F);
-            sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.6F);
-        }
-        if (t == 18 && winner != null) {
-            sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.6F);
-        }
-
-        if (t == STRIKE_TICK && winner != null && loser != null) {
-            winner.setNoAi(false);
-            Vec3 d = loser.position().subtract(winner.position());
-            Vec3 flat = new Vec3(d.x, 0, d.z);
-            Vec3 dir = flat.lengthSqr() < 1.0E-6 ? new Vec3(1, 0, 0) : flat.normalize();
-            winner.swing(InteractionHand.MAIN_HAND, true);
-            loser.setStaged(false);
-            loser.setNoAi(false);
-            loser.hurt(level.damageSources().mobAttack(winner), 1000.0F);
-            push(loser, dir.scale(1.3).add(0, 0.6, 0));
-            Vec3 hit = loser.position().add(0, 1.1, 0);
-            particles(level, ParticleTypes.FLASH, hit, 1, 0, 0, 0, 0);
-            particles(level, ParticleTypes.EXPLOSION, hit, 1, 0, 0, 0, 0);
-            particles(level, ParticleTypes.SWEEP_ATTACK, hit, 3, 0.3, 0.3, 0.3, 0);
-            particles(level, ParticleTypes.CRIT, hit, 60, 0.4, 0.5, 0.4, 0.9);
-            particles(level, ParticleTypes.SOUL, hit, 15, 0.3, 0.5, 0.3, 0.05);
-            sound(level, hit, SoundEvents.PLAYER_ATTACK_CRIT, 1.5F, 0.7F);
-            sound(level, hit, SoundEvents.GENERIC_EXPLODE, 0.6F, 1.4F);
-            LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
-            if (bolt != null) {
-                bolt.moveTo(loser.getX(), loser.getY(), loser.getZ());
-                bolt.setVisualOnly(true);
-                level.addFreshEntity(bolt);
+            if (t >= 1 && t <= 9) {
+                float k = (t - 1) / 8F;
+                s[w] = Mth.lerp(ease(k), s0[w], s0[lo] - sg * 1.3);
+                h[w] = Math.sin(Math.PI / 2 * k) * 1.7;
             }
-        }
-
-        if (winner == null) {
-            if (t >= STRIKE_TICK + 40) {
-                if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
-                return true;
+            if (t == 5 && L != null) L.playAnim(A_BLOCK);
+            if (t == 6) W.playAnim(A_OVERHEAD);
+            if (t == 9) {
+                // Bullet time.
+                W.freezeAnim(4);
+                if (L != null) L.freezeAnim(3);
+                sound(level, W.position(), SoundEvents.WARDEN_SONIC_CHARGE, 1.5F, 0.6F);
+                sound(level, W.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.6F);
             }
+            if (t == 19) sound(level, W.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.6F);
+            if (t == 30) W.playAnim(A_SLAM);
+            if (t > 30 && t <= 33) h[w] = Mth.lerp((t - 30) / 3F, 1.7, 0);
+            if (t == 32 && L != null) {
+                L.playAnim(A_FLY_BACK);
+                Vec3 hit = L.position().add(0, 1.1, 0);
+                particles(level, ParticleTypes.FLASH, hit, 1, 0, 0, 0, 0);
+                particles(level, ParticleTypes.EXPLOSION, hit, 1, 0, 0, 0, 0);
+                particles(level, ParticleTypes.SWEEP_ATTACK, hit, 3, 0.3, 0.3, 0.3, 0);
+                particles(level, ParticleTypes.CRIT, hit, 60, 0.4, 0.5, 0.4, 0.9);
+                particles(level, ParticleTypes.SOUL, hit, 15, 0.3, 0.5, 0.3, 0.05);
+                sound(level, hit, SoundEvents.PLAYER_ATTACK_CRIT, 1.5F, 0.7F);
+                sound(level, hit, SoundEvents.GENERIC_EXPLODE, 0.6F, 1.4F);
+                lightning(level, L.position());
+                duel.snap();
+            }
+            if (t > 32 && t <= 42) {
+                float k = (t - 32) / 10F;
+                s[lo] = Mth.lerp(out(k), s0[lo], s0[lo] + sg * 4.0);
+                h[lo] = Math.sin(Math.PI * k) * 1.2;
+            }
+            if (t == 42 && L != null) {
+                h[lo] = 0;
+                place(L, duel.world(lo), duel.world(w));
+                L.setStaged(false);
+                L.hurt(level.damageSources().mobAttack(W), 1000.0F);
+                particles(level, ParticleTypes.CLOUD, L.position(), 25, 0.5, 0.05, 0.5, 0.06);
+                sound(level, L.position(), SoundEvents.PLAYER_BIG_FALL, 1F, 0.7F);
+            }
+            if (t == 44) W.playAnim(A_STANCE);
+            if (t == 52) {
+                W.playAnim(A_VICTORY);
+                announce(level, W, viewer, blueWins);
+                firework(level, W, blueWins);
+            }
+            if (t == 64) firework(level, W, blueWins);
+            if (t >= 52 && t % 10 == 0) {
+                particles(level, ParticleTypes.TOTEM_OF_UNDYING, W.position().add(0, 1.0, 0), 20, 0.4, 0.6, 0.4, 0.35);
+            }
+            if (t <= 42 && L != null) place(L, duel.world(lo), duel.world(w));
+            place(W, duel.world(w), L != null && t <= 42 ? duel.world(lo) : (viewer != null ? viewer.position() : duel.world(lo)));
             return false;
         }
 
-        // Short celebration after the kill.
-        if (t == 52) announce(level, winner, viewer, blueWins);
-        if (t >= 52 && t < APPROACH_TICK && t % 10 == 0) {
-            particles(level, ParticleTypes.TOTEM_OF_UNDYING, winner.position().add(0, 1.0, 0), 20, 0.4, 0.6, 0.4, 0.35);
-        }
-        if (t == 52 || t == 64) firework(level, winner, blueWins);
-        if (t == 60) {
-            push(winner, new Vec3(0, 0.5, 0));
-            winner.swing(InteractionHand.MAIN_HAND, true);
-        }
+        // --- the twist: he comes for the viewer ---
+        if (viewer == null || viewer.level() != level || !viewer.isAlive()) return vanish(duel, level, W, viewer);
 
-        // Then the winner turns and walks toward the viewer...
-        if (t >= APPROACH_TICK && duel.arrived < 0) {
-            if (viewer == null || viewer.level() != level || !viewer.isAlive()) {
-                return vanish(duel, level, winner, viewer);
+        if (duel.arrived < 0) {
+            if (t == APPROACH_TICK) {
+                W.playAnim(A_WALK);
+                if (!blueWins) sound(level, W.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.5F);
             }
-            if (t == APPROACH_TICK && !blueWins) {
-                sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.5F);
-            }
-            if ((t - APPROACH_TICK) % 10 == 0) winner.getNavigation().moveTo(viewer, blueWins ? 0.8 : 0.65);
-            winner.getLookControl().setLookAt(viewer, 30F, 30F);
-            if (!blueWins && t % 20 == 0) sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.5F);
-            if (winner.distanceTo(viewer) < 2.4F || t > APPROACH_TICK + 240) {
-                winner.getNavigation().stop();
+            if (!blueWins && t % 20 == 0) sound(level, W.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.5F);
+            if (walkToward(W, viewer, blueWins ? 0.13 : 0.11, 2.2) || t > APPROACH_TICK + 300) {
                 duel.arrived = t;
+                W.playAnim(blueWins ? A_GIVE : A_STARE);
             }
             return false;
         }
 
+        int a = t - duel.arrived;
+        if (!duel.leaving) place(W, W.position(), viewer.getEyePosition());
+        if (blueWins) {
+            if (a == 12) {
+                ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+                sword.enchant(Enchantments.SHARPNESS, 5);
+                sword.enchant(Enchantments.UNBREAKING, 3);
+                sword.setHoverName(Component.translatable("item.rpduel.blue_sword").withStyle(ChatFormatting.BLUE, ChatFormatting.BOLD));
+                W.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+                if (!viewer.getInventory().add(sword)) viewer.drop(sword, false);
+                sound(level, viewer.position(), SoundEvents.ITEM_PICKUP, 1.0F, 0.8F);
+                sound(level, viewer.position(), SoundEvents.PLAYER_LEVELUP, 1.0F, 1.2F);
+                particles(level, ParticleTypes.HAPPY_VILLAGER, viewer.position().add(0, 1.0, 0), 20, 0.4, 0.5, 0.4, 0.1);
+                sendCutscene(viewer, duel, CutscenePacket.GIFT, 0);
+                viewer.sendSystemMessage(Component.translatable("msg.rpduel.gift").withStyle(ChatFormatting.AQUA));
+            }
+            if (a == 22) W.playAnim(A_BOW);
+            if (a == 45) {
+                duel.leaving = true;
+                W.playAnim(A_WALK);
+                Vec3 away = W.position().subtract(viewer.position()).multiply(1, 0, 1);
+                duel.leaveDir = away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize();
+            }
+            if (duel.leaving) {
+                Vec3 next = W.position().add(duel.leaveDir.scale(0.12));
+                place(W, next, next.add(duel.leaveDir));
+            }
+            return a >= 130 && vanish(duel, level, W, viewer);
+        }
+        // Gray: stares... then strikes.
+        if (a == 2) sound(level, W.position(), SoundEvents.WARDEN_HEARTBEAT, 2.5F, 0.5F);
+        if (a == 26) { W.playAnim(A_OVERHEAD); sound(level, W.position(), SoundEvents.WARDEN_SONIC_CHARGE, 1.5F, 0.7F); }
+        if (a == 32) killViewer(duel, level, W, viewer);
+        return a >= 58 && vanish(duel, level, W, viewer);
+    }
+
+    // ================================================================== the red button: they hunt you
+
+    private static boolean tickHunt(Duel duel, ServerLevel level, DuelFighter[] f, ServerPlayer viewer) {
+        int t = duel.ticks;
+        if (viewer == null || viewer.level() != level || !viewer.isAlive()) {
+            for (DuelFighter x : f) if (x != null) vanish(duel, level, x, null);
+            if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+            return true;
+        }
+        if (t == 1) {
+            sound(level, viewer.position(), SoundEvents.WARDEN_HEARTBEAT, 2.5F, 0.5F);
+            Vec3 mid = duel.center;
+            level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.WARDEN_SONIC_CHARGE, SoundSource.HOSTILE, 1.5F, 0.5F);
+        }
+        if (t % 18 == 0) sound(level, viewer.position(), SoundEvents.WARDEN_HEARTBEAT, 2.5F, 0.5F);
+
+        // 0-30: both slowly turn their heads toward you.
+        if (t <= 30) {
+            for (int i = 0; i < 2; i++) {
+                if (f[i] == null) continue;
+                Vec3 other = duel.world(1 - i);
+                Vec3 toOther = other.subtract(f[i].position());
+                Vec3 toYou = viewer.position().subtract(f[i].position());
+                float k = ease(t / 30F);
+                Vec3 look = toOther.normalize().scale(1 - k).add(toYou.normalize().scale(k));
+                place(f[i], f[i].position(), f[i].position().add(look));
+            }
+            return false;
+        }
+        if (t == 31) {
+            for (DuelFighter x : f) if (x != null) x.playAnim(A_RUN);
+            sound(level, duel.center, SoundEvents.RAVAGER_ROAR, 1.5F, 0.8F);
+        }
+        boolean allClose = true;
+        for (DuelFighter x : f) {
+            if (x == null) continue;
+            if (duel.arrived < 0) allClose &= walkToward(x, viewer, 0.24, 1.8);
+        }
+        if (duel.arrived < 0 && (allClose || t > 300)) {
+            duel.arrived = t;
+            for (DuelFighter x : f) if (x != null) x.playAnim(A_OVERHEAD);
+        }
         if (duel.arrived >= 0) {
             int a = t - duel.arrived;
-            if (viewer == null || !viewer.isAlive()) return vanish(duel, level, winner, viewer);
-            if (!duel.leaving) {
-                winner.getLookControl().setLookAt(viewer, 30F, 30F);
-                face(winner, viewer);
-            }
-            if (blueWins) {
-                // TWIST (good): he hands you his sword and leaves.
-                if (a == 12) {
-                    winner.swing(InteractionHand.MAIN_HAND, true);
-                    ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
-                    sword.enchant(Enchantments.SHARPNESS, 5);
-                    sword.enchant(Enchantments.UNBREAKING, 3);
-                    sword.setHoverName(Component.translatable("item.rpduel.blue_sword")
-                            .withStyle(ChatFormatting.BLUE, ChatFormatting.BOLD));
-                    winner.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, ItemStack.EMPTY);
-                    if (!viewer.getInventory().add(sword)) viewer.drop(sword, false);
-                    sound(level, viewer.position(), SoundEvents.ITEM_PICKUP, 1.0F, 0.8F);
-                    sound(level, viewer.position(), SoundEvents.PLAYER_LEVELUP, 1.0F, 1.2F);
-                    particles(level, ParticleTypes.HAPPY_VILLAGER, viewer.position().add(0, 1.0, 0), 20, 0.4, 0.5, 0.4, 0.1);
-                    sendCutscene(viewer, duel, CutscenePacket.GIFT, 0);
-                    viewer.sendSystemMessage(Component.translatable("msg.rpduel.gift").withStyle(ChatFormatting.AQUA));
-                }
-                if (a == 45) {
-                    duel.leaving = true;
-                    Vec3 away = winner.position().subtract(viewer.position()).multiply(1, 0, 1);
-                    away = away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize();
-                    Vec3 target = winner.position().add(away.scale(14));
-                    winner.getNavigation().moveTo(target.x, target.y, target.z, 0.8);
-                }
-                if (a >= 130) return vanish(duel, level, winner, viewer);
-            } else {
-                // TWIST (bad): the gray fighter came for you.
-                if (a == 1) sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.5F, 0.5F);
-                if (a == 16) {
-                    sound(level, winner.position(), SoundEvents.WARDEN_SONIC_CHARGE, 1.5F, 0.7F);
-                    winner.swing(InteractionHand.MAIN_HAND, true);
-                }
-                if (a == 34) {
-                    winner.swing(InteractionHand.MAIN_HAND, true);
-                    sendCutscene(viewer, duel, CutscenePacket.KILL, 0);
-                    sound(level, viewer.position(), SoundEvents.PLAYER_ATTACK_CRIT, 1.5F, 0.6F);
-                    particles(level, ParticleTypes.CRIT, viewer.position().add(0, 1.2, 0), 40, 0.3, 0.4, 0.3, 0.6);
-                    if (viewer.isCreative() || viewer.isSpectator()) {
-                        viewer.hurt(level.damageSources().genericKill(), Float.MAX_VALUE);
-                    } else {
-                        viewer.hurt(level.damageSources().mobAttack(winner), 1000.0F);
-                    }
-                }
-                if (a >= 60) return vanish(duel, level, winner, viewer);
+            for (DuelFighter x : f) if (x != null) place(x, x.position(), viewer.getEyePosition());
+            if (a == 6) killViewer(duel, level, f[0] != null ? f[0] : f[1], viewer);
+            if (a >= 30) {
+                for (DuelFighter x : f) if (x != null) vanish(duel, level, x, null);
+                return true;
             }
         }
-        return t > 900 && vanish(duel, level, winner, viewer);
+        return false;
     }
 
-    private static boolean vanish(Duel duel, ServerLevel level, DuelFighter winner, ServerPlayer viewer) {
-        particles(level, ParticleTypes.POOF, winner.position().add(0, 1.0, 0), 40, 0.4, 0.8, 0.4, 0.05);
-        particles(level, ParticleTypes.LARGE_SMOKE, winner.position().add(0, 1.0, 0), 20, 0.3, 0.8, 0.3, 0.05);
-        winner.discard();
+    // ================================================================== helpers
+
+    private static void killViewer(Duel duel, ServerLevel level, DuelFighter killer, ServerPlayer viewer) {
+        if (killer != null) killer.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
+        sendCutscene(viewer, duel, CutscenePacket.KILL, 0);
+        sound(level, viewer.position(), SoundEvents.PLAYER_ATTACK_CRIT, 1.5F, 0.6F);
+        particles(level, ParticleTypes.CRIT, viewer.position().add(0, 1.2, 0), 40, 0.3, 0.4, 0.3, 0.6);
+        if (viewer.isCreative() || viewer.isSpectator() || killer == null) {
+            viewer.hurt(level.damageSources().genericKill(), Float.MAX_VALUE);
+        } else {
+            viewer.hurt(level.damageSources().mobAttack(killer), 1000.0F);
+        }
+    }
+
+    /** Moves one step toward the target. @return true when within {@code stopAt} blocks. */
+    private static boolean walkToward(DuelFighter f, ServerPlayer target, double speed, double stopAt) {
+        Vec3 cur = f.position();
+        Vec3 diff = target.position().subtract(cur);
+        Vec3 flat = new Vec3(diff.x, 0, diff.z);
+        double dist = flat.length();
+        if (dist <= stopAt) {
+            place(f, cur, target.getEyePosition());
+            return true;
+        }
+        Vec3 step = flat.scale(Math.min(speed, dist - stopAt) / dist);
+        double y = cur.y + Mth.clamp(diff.y, -0.25, 0.25) * 0.5;
+        Vec3 next = new Vec3(cur.x + step.x, y, cur.z + step.z);
+        place(f, next, target.getEyePosition());
+        return false;
+    }
+
+    private static boolean vanish(Duel duel, ServerLevel level, DuelFighter f, ServerPlayer viewer) {
+        particles(level, ParticleTypes.POOF, f.position().add(0, 1.0, 0), 40, 0.4, 0.8, 0.4, 0.05);
+        particles(level, ParticleTypes.LARGE_SMOKE, f.position().add(0, 1.0, 0), 20, 0.3, 0.8, 0.3, 0.05);
+        f.discard();
         if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
         return true;
+    }
+
+    private static void placeBoth(Duel duel, DuelFighter blue, DuelFighter gray) {
+        Vec3 b = duel.world(0), g = duel.world(1);
+        place(blue, b, g);
+        place(gray, g, b);
+    }
+
+    private static void place(DuelFighter f, Vec3 pos, Vec3 lookAt) {
+        double dx = lookAt.x - pos.x, dz = lookAt.z - pos.z;
+        float yaw = (dx * dx + dz * dz) < 1.0E-6 ? f.getYRot() : (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
+        f.moveTo(pos.x, pos.y, pos.z, yaw, 0);
+        f.setYHeadRot(yaw);
+        f.setYBodyRot(yaw);
+        f.setDeltaMovement(Vec3.ZERO);
+    }
+
+    private static Vec3 midpoint(Duel duel) {
+        return duel.world(0).add(duel.world(1)).scale(0.5).add(0, 1.3, 0);
+    }
+
+    private static void spark(ServerLevel level, Vec3 p, float pitch) {
+        particles(level, ParticleTypes.CRIT, p, 25, 0.15, 0.15, 0.15, 0.6);
+        particles(level, ParticleTypes.ENCHANTED_HIT, p, 12, 0.2, 0.2, 0.2, 0.4);
+        particles(level, ParticleTypes.ELECTRIC_SPARK, p, 8, 0.1, 0.1, 0.1, 0.3);
+        sound(level, p, SoundEvents.ANVIL_LAND, 0.35F, 1.6F * pitch);
+        sound(level, p, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 0.8F, pitch);
+    }
+
+    private static void damage(ServerLevel level, DuelFighter victim, DuelFighter attacker, float amount) {
+        victim.hurt(level.damageSources().mobAttack(attacker), amount);
+    }
+
+    private static void lightning(ServerLevel level, Vec3 pos) {
+        LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
+        if (bolt != null) {
+            bolt.moveTo(pos.x, pos.y, pos.z);
+            bolt.setVisualOnly(true);
+            level.addFreshEntity(bolt);
+        }
     }
 
     private static void announce(ServerLevel level, DuelFighter winner, ServerPlayer viewer, boolean blueWins) {
@@ -531,7 +804,7 @@ public final class DuelManager {
         ListTag explosions = new ListTag();
         CompoundTag ex = new CompoundTag();
         ex.putByte("Type", (byte) (RNG.nextBoolean() ? 1 : 4));
-        ex.putIntArray("Colors", new int[]{blue ? DuelFighter.BLUE_COLOR : 0xD0D0D0, 0xFFD700});
+        ex.putIntArray("Colors", new int[]{blue ? BLUE_COLOR : 0xD0D0D0, 0xFFD700});
         ex.putIntArray("FadeColors", new int[]{0xFFFFFF});
         ex.putBoolean("Trail", true);
         ex.putBoolean("Flicker", true);
@@ -542,16 +815,9 @@ public final class DuelManager {
         level.addFreshEntity(new FireworkRocketEntity(level, winner.getX() + ox, winner.getY() + 0.5, winner.getZ() + oz, rocket));
     }
 
-    // ------------------------------------------------------------------ helpers
-
     private static void sendCutscene(ServerPlayer viewer, Duel duel, int phase, int extra) {
         ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
                 new CutscenePacket(phase, duel.blueNet, duel.grayNet, extra));
-    }
-
-    private static void push(Entity e, Vec3 velocity) {
-        e.setDeltaMovement(velocity);
-        e.hurtMarked = true;
     }
 
     private static void particles(ServerLevel level, ParticleOptions type, Vec3 pos, int count,
@@ -563,25 +829,14 @@ public final class DuelManager {
         level.playSound(null, pos.x, pos.y, pos.z, sound, SoundSource.HOSTILE, volume, pitch);
     }
 
-    private static void freeze(DuelFighter blue, DuelFighter gray) {
-        for (DuelFighter f : new DuelFighter[]{blue, gray}) {
-            f.setTarget(null);
-            f.getNavigation().stop();
-            f.setDeltaMovement(Vec3.ZERO);
-            f.setNoAi(true);
-        }
-        face(blue, gray);
-        face(gray, blue);
+    private static float ease(float x) {
+        x = Mth.clamp(x, 0F, 1F);
+        return x < 0.5F ? 4 * x * x * x : 1 - (float) Math.pow(-2 * x + 2, 3) / 2;
     }
 
-    private static void face(Entity self, Entity other) {
-        double dx = other.getX() - self.getX();
-        double dz = other.getZ() - self.getZ();
-        float yaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
-        self.setYRot(yaw);
-        self.setYHeadRot(yaw);
-        self.setYBodyRot(yaw);
-        self.yRotO = yaw;
+    private static float out(float x) {
+        x = Mth.clamp(x, 0F, 1F);
+        return 1 - (1 - x) * (1 - x) * (1 - x);
     }
 
     private static DuelFighter fighter(ServerLevel level, UUID id) {
@@ -594,7 +849,7 @@ public final class DuelManager {
         if (server == null) return;
         ServerLevel level = server.getLevel(duel.dimension);
         if (level == null) return;
-        for (UUID id : new UUID[]{duel.blue, duel.gray}) {
+        for (UUID id : duel.ids) {
             Entity e = level.getEntity(id);
             if (e != null) e.discard();
         }

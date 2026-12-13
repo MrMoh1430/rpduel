@@ -15,6 +15,7 @@ public class CutscenePacket {
     public static final int END = 3;
     public static final int KILL = 4;
     public static final int GIFT = 5;
+    public static final int HUNT = 6;
 
     private final int phase;
     private final int blueId;

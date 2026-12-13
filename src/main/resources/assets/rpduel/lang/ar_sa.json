@@ -5,7 +5,7 @@
   "screen.rpduel.no_escape": "ما فيه هروب...",
   "button.rpduel.blue": "المجهول",
   "button.rpduel.gray": "المحصن",
-  "button.rpduel.escape": "هروب",
+  "button.rpduel.escape": "امشِ بعيد",
   "msg.rpduel.blue_wins": "فاز المجهول!",
   "msg.rpduel.gray_wins": "فاز المحصن!",
   "msg.rpduel.chosen_by": "القرار كان بيد %s",

@@ -5,7 +5,7 @@
   "screen.rpduel.no_escape": "There is no escape...",
   "button.rpduel.blue": "The Unknown",
   "button.rpduel.gray": "The Fortified",
-  "button.rpduel.escape": "Escape",
+  "button.rpduel.escape": "Walk Away",
   "msg.rpduel.blue_wins": "The Unknown wins!",
   "msg.rpduel.gray_wins": "The Fortified wins!",
   "msg.rpduel.chosen_by": "Decided by %s",

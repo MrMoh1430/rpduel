@@ -25,7 +25,7 @@ public class ChoicePacket {
 
     public void handle(Supplier<NetworkEvent.Context> ctx) {
         ServerPlayer player = ctx.get().getSender();
-        if (player != null && (choice == DuelManager.CHOICE_BLUE || choice == DuelManager.CHOICE_GRAY)) {
+        if (player != null && choice >= DuelManager.CHOICE_BLUE && choice <= DuelManager.CHOICE_ESCAPE) {
             DuelManager.choose(player, choice);
         }
     }
