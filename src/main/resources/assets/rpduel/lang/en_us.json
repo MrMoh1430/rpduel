@@ -11,5 +11,8 @@
   "msg.rpduel.chosen_by": "Decided by %s",
   "msg.rpduel.started": "The duel has begun! In %s seconds you choose the winner.",
   "msg.rpduel.stopped": "Duel stopped.",
-  "msg.rpduel.already_running": "A duel is already running. Use /duel stop first."
+  "msg.rpduel.already_running": "A duel is already running. Use /duel stop first.",
+  "cutscene.rpduel.fight": "FIGHT!",
+  "cutscene.rpduel.decide": "The choice is yours...",
+  "cutscene.rpduel.victory": "VICTORY"
 }

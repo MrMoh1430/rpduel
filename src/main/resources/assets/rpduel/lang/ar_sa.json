@@ -11,5 +11,8 @@
   "msg.rpduel.chosen_by": "القرار كان بيد %s",
   "msg.rpduel.started": "بدأت المعركة! بعد %s ثانية بتختار مين يفوز.",
   "msg.rpduel.stopped": "تم إيقاف المعركة.",
-  "msg.rpduel.already_running": "فيه معركة شغالة. اكتب /duel stop أول."
+  "msg.rpduel.already_running": "فيه معركة شغالة. اكتب /duel stop أول.",
+  "cutscene.rpduel.fight": "قتال!",
+  "cutscene.rpduel.decide": "القرار بيدك...",
+  "cutscene.rpduel.victory": "النصر"
 }

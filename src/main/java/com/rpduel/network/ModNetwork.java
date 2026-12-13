@@ -27,5 +27,10 @@ public final class ModNetwork {
                 .decoder(ChoicePacket::new)
                 .consumerMainThread(ChoicePacket::handle)
                 .add();
+        CHANNEL.messageBuilder(CutscenePacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(CutscenePacket::encode)
+                .decoder(CutscenePacket::new)
+                .consumerMainThread(CutscenePacket::handle)
+                .add();
     }
 }

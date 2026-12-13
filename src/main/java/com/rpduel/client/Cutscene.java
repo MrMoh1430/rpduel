@@ -1,0 +1,450 @@
+package com.rpduel.client;
+
+import com.rpduel.RpDuel;
+import com.rpduel.network.CutscenePacket;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Marker;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.InputEvent;
+import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.event.RenderGuiOverlayEvent;
+import net.minecraftforge.client.event.RenderHandEvent;
+import net.minecraftforge.client.event.RenderHighlightEvent;
+import net.minecraftforge.client.event.ViewportEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+/**
+ * Client-side film director. Takes over the camera with an invisible marker entity and cuts
+ * between hand-made shots, with letterbox bars, name cards, health bars, shake and fades.
+ */
+@Mod.EventBusSubscriber(modid = RpDuel.MODID, value = Dist.CLIENT)
+public final class Cutscene {
+    private Cutscene() {}
+
+    private static final int INTRO = 80;
+    private static final int SHOT = 70;
+    private static final int FINALE = 140;
+    private static final int[] FIGHT_ORDER = {0, 2, 1, 3, 4, 5};
+
+    private static boolean active;
+    private static int phase;
+    private static int blueId, grayId, winnerId;
+    private static int tick, globalTick, missing, lastShot = -1;
+    private static int flash, fadeAfter;
+    private static float fov = 70F, roll;
+    private static Vec3 lastBlue, lastGray;
+    private static Marker cam;
+    private static CameraType prevType;
+
+    private record Shot(Vec3 pos, Vec3 target, float fov, float roll) {}
+
+    // ------------------------------------------------------------------ control
+
+    public static void handle(int ph, int blue, int gray, int extra) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) return;
+        blueId = blue;
+        grayId = gray;
+        switch (ph) {
+            case CutscenePacket.START -> { begin(mc); phase = CutscenePacket.START; tick = 0; lastShot = -1; }
+            case CutscenePacket.STANDOFF -> { begin(mc); phase = CutscenePacket.STANDOFF; tick = 0; flash = 3; }
+            case CutscenePacket.FINALE -> { begin(mc); phase = CutscenePacket.FINALE; tick = 0; winnerId = extra; flash = 5; }
+            case CutscenePacket.END -> stop();
+            default -> {}
+        }
+    }
+
+    private static void begin(Minecraft mc) {
+        if (active) return;
+        cam = new Marker(EntityType.MARKER, mc.level);
+        cam.copyPosition(mc.player);
+        prevType = mc.options.getCameraType();
+        mc.options.setCameraType(CameraType.FIRST_PERSON);
+        mc.setCameraEntity(cam);
+        active = true;
+        missing = 0;
+        globalTick = 0;
+        lastBlue = lastGray = null;
+    }
+
+    public static void stop() {
+        if (!active) return;
+        active = false;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) mc.setCameraEntity(mc.player);
+        if (prevType != null) mc.options.setCameraType(prevType);
+        cam = null;
+        fadeAfter = 14;
+    }
+
+    private static LivingEntity fighter(int id) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return null;
+        Entity e = mc.level.getEntity(id);
+        return e instanceof LivingEntity le ? le : null;
+    }
+
+    // ------------------------------------------------------------------ ticking
+
+    @SubscribeEvent
+    public static void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        if (fadeAfter > 0) fadeAfter--;
+        if (!active) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || cam == null || cam.level() != mc.level) {
+            active = false;
+            cam = null;
+            return;
+        }
+        tick++;
+        globalTick++;
+        if (flash > 0) flash--;
+        if (fighter(blueId) == null && fighter(grayId) == null) {
+            if (++missing > 60) stop();
+        } else {
+            missing = 0;
+        }
+        if (phase == CutscenePacket.FINALE && tick > FINALE + 20) stop();
+    }
+
+    @SubscribeEvent
+    public static void onRenderTick(TickEvent.RenderTickEvent event) {
+        if (event.phase != TickEvent.Phase.START || !active || cam == null) return;
+        Shot s = computeShot(event.renderTickTime);
+        if (s == null) return;
+        Vec3 pos = clip(s.target(), s.pos());
+        cam.setPos(pos.x, pos.y, pos.z);
+        cam.xo = cam.xOld = pos.x;
+        cam.yo = cam.yOld = pos.y;
+        cam.zo = cam.zOld = pos.z;
+        Vec3 d = s.target().subtract(pos);
+        double horiz = Math.sqrt(d.x * d.x + d.z * d.z);
+        float yaw = (float) (Mth.atan2(d.z, d.x) * (180.0 / Math.PI)) - 90.0F;
+        float pitch = (float) (-(Mth.atan2(d.y, horiz) * (180.0 / Math.PI)));
+        cam.setYRot(yaw);
+        cam.yRotO = yaw;
+        cam.setXRot(pitch);
+        cam.xRotO = pitch;
+        fov = s.fov();
+        roll = s.roll();
+    }
+
+    // ------------------------------------------------------------------ shots
+
+    private static Shot computeShot(float pt) {
+        LivingEntity blue = fighter(blueId);
+        LivingEntity gray = fighter(grayId);
+        if (blue != null) lastBlue = blue.getPosition(pt);
+        if (gray != null) lastGray = gray.getPosition(pt);
+        Vec3 a = lastBlue, b = lastGray;
+        if (a == null || b == null) return null;
+
+        float t = tick + pt;
+        Vec3 flat = new Vec3(b.x - a.x, 0, b.z - a.z);
+        Vec3 dir = flat.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : flat.normalize();
+        Vec3 perp = new Vec3(-dir.z, 0, dir.x);
+        Vec3 mid = a.add(b).scale(0.5);
+        double base = Math.atan2(perp.z, perp.x);
+
+        switch (phase) {
+            case CutscenePacket.START -> {
+                if (t < INTRO) {
+                    boolean first = t < INTRO / 2F;
+                    Vec3 p = first ? a : b;
+                    Vec3 face = first ? dir : dir.scale(-1);
+                    Vec3 side = first ? perp : perp.scale(-1);
+                    float k = ease(((first ? t : t - INTRO / 2F)) / (INTRO / 2F));
+                    Vec3 pos = p.add(face.scale(Mth.lerp(k, 2.8F, 1.6F))).add(side.scale(0.6)).add(0, Mth.lerp(k, 1.2F, 1.6F), 0);
+                    return new Shot(pos, p.add(0, 1.55, 0), Mth.lerp(k, 62F, 44F), first ? -5F : 5F);
+                }
+                float u = t - INTRO;
+                int idx = (int) (u / SHOT);
+                if (idx != lastShot) {
+                    if (lastShot >= 0) flash = 3;
+                    lastShot = idx;
+                }
+                float k = (u % SHOT) / SHOT;
+                return fightShot(FIGHT_ORDER[idx % FIGHT_ORDER.length], k, a, b, mid, dir, perp, base);
+            }
+            case CutscenePacket.STANDOFF -> {
+                float k = ease(Math.min(1F, t / 70F));
+                Vec3 pos = mid.add(perp.scale(Mth.lerp(k, 7.5F, 3.4F))).add(0, Mth.lerp(k, 2.4F, 1.5F), 0);
+                return new Shot(pos, mid.add(0, 1.45, 0), Mth.lerp(k, 72F, 48F), 0F);
+            }
+            case CutscenePacket.FINALE -> {
+                boolean blueWins = winnerId == blueId;
+                Vec3 w = blueWins ? a : b;
+                Vec3 l = blueWins ? b : a;
+                Vec3 wl = blueWins ? dir : dir.scale(-1);
+                if (t < 30) {
+                    float k = ease(t / 30F);
+                    Vec3 pos = l.add(perp.scale(2.7)).add(wl.scale(0.6)).add(0, 0.45, 0);
+                    return new Shot(pos, l.add(0, 1.0, 0), Mth.lerp(k, 50F, 62F), Mth.lerp(k, 12F, 0F));
+                }
+                float q = Math.min(1F, (t - 30) / (FINALE - 30F));
+                double ang = base + Math.PI + q * Math.PI * 0.85;
+                double r = Mth.lerp(q, 3.0F, 5.0F);
+                Vec3 pos = w.add(Math.cos(ang) * r, Mth.lerp(q, 0.7F, 2.8F), Math.sin(ang) * r);
+                return new Shot(pos, w.add(0, 1.3, 0), 60F, 0F);
+            }
+            default -> { return null; }
+        }
+    }
+
+    private static Shot fightShot(int kind, float k, Vec3 a, Vec3 b, Vec3 mid, Vec3 dir, Vec3 perp, double base) {
+        Vec3 look = mid.add(0, 1.1, 0);
+        switch (kind) {
+            case 0 -> { // wide orbit
+                double ang = base + k * Math.PI * 0.5;
+                return new Shot(mid.add(Math.cos(ang) * 7.5, 3.0, Math.sin(ang) * 7.5), look, 70F, 0F);
+            }
+            case 1 -> { // low tracking dolly
+                Vec3 pos = mid.add(perp.scale(4.6)).add(dir.scale(Mth.lerp(k, -2.8F, 2.8F))).add(0, 0.35, 0);
+                return new Shot(pos, mid.add(0, 1.3, 0), 66F, 0F);
+            }
+            case 2 -> { // over Blue's shoulder
+                Vec3 pos = a.subtract(dir.scale(2.4)).add(perp.scale(0.9)).add(0, 2.0 + k * 0.2, 0);
+                return new Shot(pos, b.add(0, 1.3, 0), 58F, -3F);
+            }
+            case 3 -> { // over Gray's shoulder
+                Vec3 pos = b.add(dir.scale(2.4)).subtract(perp.scale(0.9)).add(0, 2.0 + k * 0.2, 0);
+                return new Shot(pos, a.add(0, 1.3, 0), 58F, 3F);
+            }
+            case 4 -> { // dutch-angle close orbit
+                double ang = base + Math.PI + k * 0.7;
+                return new Shot(mid.add(Math.cos(ang) * 3.3, 1.7, Math.sin(ang) * 3.3), mid.add(0, 1.2, 0), 74F, 14F);
+            }
+            default -> { // crane shot from above
+                Vec3 pos = mid.add(perp.scale(1.4)).add(0, Mth.lerp(ease(k), 11F, 6.5F), 0);
+                return new Shot(pos, mid, 66F, 0F);
+            }
+        }
+    }
+
+    /** Keep the camera out of walls. */
+    private static Vec3 clip(Vec3 target, Vec3 pos) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || cam == null) return pos;
+        BlockHitResult hit = mc.level.clip(new ClipContext(target, pos, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, cam));
+        if (hit.getType() == HitResult.Type.MISS) return pos;
+        Vec3 back = pos.subtract(target);
+        if (back.lengthSqr() < 1.0E-6) return pos;
+        return hit.getLocation().subtract(back.normalize().scale(0.3));
+    }
+
+    private static float ease(float x) {
+        x = Mth.clamp(x, 0F, 1F);
+        return x < 0.5F ? 4 * x * x * x : 1 - (float) Math.pow(-2 * x + 2, 3) / 2;
+    }
+
+    // ------------------------------------------------------------------ camera feel
+
+    @SubscribeEvent
+    public static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+        if (!active) return;
+        float shake = 0F;
+        for (int id : new int[]{blueId, grayId}) {
+            LivingEntity le = fighter(id);
+            if (le != null && le.hurtTime > 0) shake = Math.max(shake, le.hurtTime / 10F);
+        }
+        if (phase == CutscenePacket.FINALE && tick >= 7 && tick < 20) shake = Math.max(shake, 2.2F * (1 - (tick - 7) / 13F));
+        float t = globalTick + (float) event.getPartialTick();
+        float amp = shake * 1.4F;
+        event.setYaw(event.getYaw() + (float) Math.sin(t * 2.7) * amp);
+        event.setPitch(event.getPitch() + (float) Math.cos(t * 3.3) * amp);
+        event.setRoll(roll + (float) Math.sin(t * 4.1) * amp * 0.6F);
+    }
+
+    @SubscribeEvent
+    public static void onFov(ViewportEvent.ComputeFov event) {
+        if (active) event.setFOV(fov);
+    }
+
+    // ------------------------------------------------------------------ hide normal HUD / input
+
+    @SubscribeEvent
+    public static void onOverlay(RenderGuiOverlayEvent.Pre event) {
+        if (active) event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void onHand(RenderHandEvent event) {
+        if (active) event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void onHighlight(RenderHighlightEvent.Block event) {
+        if (active) event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void onInteract(InputEvent.InteractionKeyMappingTriggered event) {
+        if (active) {
+            event.setCanceled(true);
+            event.setSwingHand(false);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        active = false;
+        cam = null;
+        if (prevType != null) Minecraft.getInstance().options.setCameraType(prevType);
+    }
+
+    // ------------------------------------------------------------------ cinematic overlay
+
+    @SubscribeEvent
+    public static void onRenderGui(RenderGuiEvent.Post event) {
+        GuiGraphics g = event.getGuiGraphics();
+        int w = g.guiWidth();
+        int h = g.guiHeight();
+        float pt = event.getPartialTick();
+
+        if (!active) {
+            if (fadeAfter > 0) g.fill(0, 0, w, h, alpha(fadeAfter / 14F));
+            return;
+        }
+        Font font = Minecraft.getInstance().font;
+        float t = tick + pt;
+
+        // letterbox bars slide in
+        float barK = phase == CutscenePacket.START ? ease((globalTick + pt) / 20F) : 1F;
+        int bar = (int) (h * 0.12F * barK);
+        g.fill(0, 0, w, bar, 0xFF000000);
+        g.fill(0, h - bar, w, h, 0xFF000000);
+
+        switch (phase) {
+            case CutscenePacket.START -> {
+                if (t < INTRO) {
+                    boolean first = t < INTRO / 2F;
+                    float lt = first ? t : t - INTRO / 2F;
+                    nameCard(g, font, w, h, bar, first, lt);
+                    if (t > 66) {
+                        float k = ease((t - 66) / 8F);
+                        float fade = t > 76 ? 1 - (t - 76) / 4F : 1F;
+                        bigText(g, font, Component.literal("VS"), w / 2F, h / 2F, Mth.lerp(k, 9F, 5F), 0xFFD700, fade);
+                    }
+                } else {
+                    float u = t - INTRO;
+                    healthBars(g, font, w, bar);
+                    if (u < 26) {
+                        float k = ease(u / 7F);
+                        float fade = u > 16 ? 1 - (u - 16) / 10F : 1F;
+                        bigText(g, font, Component.translatable("cutscene.rpduel.fight"), w / 2F, h / 2F,
+                                Mth.lerp(k, 8F, 4F), 0xFF3B3B, fade);
+                    }
+                }
+                if (t < 14) g.fill(0, 0, w, h, alpha(1 - t / 14F));
+            }
+            case CutscenePacket.STANDOFF -> {
+                healthBars(g, font, w, bar);
+                if (t > 15 && Minecraft.getInstance().screen == null) {
+                    float a = Math.min(1F, (t - 15) / 15F) * (0.75F + 0.25F * (float) Math.sin(t * 0.25));
+                    bigText(g, font, Component.translatable("cutscene.rpduel.decide"), w / 2F, h - bar / 2F, 1.6F, 0xF2C94C, a);
+                }
+            }
+            case CutscenePacket.FINALE -> {
+                if (t >= 30) {
+                    boolean blueWins = winnerId == blueId;
+                    float k = ease((t - 30) / 10F);
+                    float fade = Math.min(1F, (t - 30) / 6F);
+                    Component txt = Component.translatable(blueWins ? "msg.rpduel.blue_wins" : "msg.rpduel.gray_wins");
+                    bigText(g, font, txt, w / 2F, h * 0.32F, Mth.lerp(k, 6F, 3F), blueWins ? 0x4D8BFF : 0xDADADA, fade);
+                    bigText(g, font, Component.translatable("cutscene.rpduel.victory"), w / 2F, h - bar / 2F, 1.4F, 0xFFD700, fade);
+                }
+                if (t > FINALE - 16) g.fill(0, 0, w, h, alpha(Math.min(1F, (t - (FINALE - 16)) / 16F)));
+            }
+            default -> {}
+        }
+
+        if (flash > 0) g.fill(0, 0, w, h, ((int) (Math.min(1F, (flash - pt) / 3F) * 140) << 24) | 0xFFFFFF);
+    }
+
+    private static void nameCard(GuiGraphics g, Font font, int w, int h, int bar, boolean blue, float lt) {
+        float in = ease(lt / 10F);
+        float a = lt > 32 ? Math.max(0F, 1 - (lt - 32) / 8F) : 1F;
+        if (a <= 0.02F) return;
+        int color = blue ? 0x1E4FD8 : 0x5E5E5E;
+        int y = h - bar - 58;
+        int stripe = (int) (w * 0.55F * in);
+        int alpha = (int) (a * 215);
+        if (blue) {
+            g.fill(0, y, stripe, y + 38, (alpha << 24) | color);
+            g.fill(0, y, stripe, y + 2, ((int) (a * 255) << 24) | 0xFFD700);
+        } else {
+            g.fill(w - stripe, y, w, y + 38, (alpha << 24) | color);
+            g.fill(w - stripe, y, w, y + 2, ((int) (a * 255) << 24) | 0xFFD700);
+        }
+        Component name = Component.translatable(blue ? "entity.rpduel.blue_fighter" : "entity.rpduel.gray_fighter");
+        float scale = 2.6F;
+        float tw = font.width(name) * scale;
+        float x = blue ? 14 - (1 - in) * 250 : w - 14 - tw + (1 - in) * 250;
+        g.pose().pushPose();
+        g.pose().translate(x, y + 8, 0);
+        g.pose().scale(scale, scale, 1F);
+        g.drawString(font, name, 0, 0, textColor(0xFFFFFF, a), true);
+        g.pose().popPose();
+    }
+
+    private static void healthBars(GuiGraphics g, Font font, int w, int bar) {
+        if (bar < 18) return;
+        LivingEntity b = fighter(blueId);
+        LivingEntity gr = fighter(grayId);
+        int bw = w / 2 - 40;
+        int y = bar / 2 + 1;
+        float fb = frac(b);
+        float fg = frac(gr);
+        g.fill(19, y - 1, 21 + bw, y + 7, 0xFF000000);
+        g.fill(20, y, 20 + bw, y + 6, 0xFF3A1010);
+        g.fill(20 + bw - (int) (bw * fb), y, 20 + bw, y + 6, 0xFF2F6BFF);
+        g.fill(w - 21 - bw, y - 1, w - 19, y + 7, 0xFF000000);
+        g.fill(w - 20 - bw, y, w - 20, y + 6, 0xFF3A1010);
+        g.fill(w - 20 - bw, y, w - 20 - bw + (int) (bw * fg), y + 6, 0xFFB5B5B5);
+        g.drawString(font, Component.translatable("entity.rpduel.blue_fighter"), 20, y - 11, 0xFF6F9BFF, true);
+        Component gn = Component.translatable("entity.rpduel.gray_fighter");
+        g.drawString(font, gn, w - 20 - font.width(gn), y - 11, 0xFFCFCFCF, true);
+        g.drawCenteredString(font, Component.literal("VS"), w / 2, y - 1, 0xFFFFD700);
+    }
+
+    private static float frac(LivingEntity e) {
+        if (e == null) return 0F;
+        float max = e.getMaxHealth() - 6F;
+        return max <= 0 ? 0F : Mth.clamp((e.getHealth() - 6F) / max, 0.04F, 1F);
+    }
+
+    private static void bigText(GuiGraphics g, Font font, Component c, float x, float y, float scale, int rgb, float a) {
+        if (a <= 0.02F) return;
+        g.pose().pushPose();
+        g.pose().translate(x, y, 0);
+        g.pose().scale(scale, scale, 1F);
+        int tw = font.width(c);
+        g.drawString(font, c, -tw / 2, -4, textColor(rgb, a), true);
+        g.pose().popPose();
+    }
+
+    private static int textColor(int rgb, float a) {
+        int alpha = Mth.clamp((int) (a * 255), 5, 255);
+        return (alpha << 24) | (rgb & 0xFFFFFF);
+    }
+
+    private static int alpha(float a) {
+        return Mth.clamp((int) (a * 255), 0, 255) << 24;
+    }
+}

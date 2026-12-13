@@ -24,7 +24,7 @@ public class ChoiceScreen extends Screen {
     protected void init() {
         int total = BTN_W * 3 + GAP * 2;
         int x = (this.width - total) / 2;
-        int y = this.height / 2 - BTN_H / 2 + 10;
+        int y = (int) (this.height * 0.88F) - BTN_H - 8;
 
         addRenderableWidget(new ColoredButton(x, y, BTN_W, BTN_H,
                 Component.translatable("button.rpduel.blue").withStyle(ChatFormatting.BOLD),
@@ -55,10 +55,11 @@ public class ChoiceScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        this.renderBackground(g);
-        g.fill(0, this.height / 2 - 60, this.width, this.height / 2 + 50, 0x88000000);
+        // Light gradient only, so the frozen standoff stays visible behind the buttons.
+        g.fillGradient(0, this.height / 3, this.width, this.height, 0x00000000, 0xAA000000);
+        int y = (int) (this.height * 0.88F) - BTN_H - 8;
         g.pose().pushPose();
-        g.pose().translate(this.width / 2.0F, this.height / 2.0F - 40, 0);
+        g.pose().translate(this.width / 2.0F, y - 22, 0);
         g.pose().scale(2.0F, 2.0F, 1.0F);
         g.drawCenteredString(this.font, this.title.copy().withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), 0, 0, 0xFFFFFF);
         g.pose().popPose();
