@@ -36,9 +36,8 @@ public final class Branding {
         int w = 200;
         int x = screen.width / 2 - w / 2;
         int y = screen.height / 4 + 48 - 26;
-        e.addListener(new ColoredButton(x, y, w, 20,
-                Component.translatable("menu.rpduel.join").withStyle(ChatFormatting.BOLD),
-                0xFF8A6A1E, 0xFFC9A227, b -> join(screen)));
+        e.addListener(new ModernButton(x, y, w, 20,
+                Component.translatable("menu.rpduel.join"), ModernUI.TEAL, true, b -> join(screen)));
     }
 
     private static void join(TitleScreen parent) {

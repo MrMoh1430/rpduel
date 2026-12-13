@@ -73,7 +73,7 @@ public class PrologueScreen extends Screen {
         float time = t + partialTick;
         g.fill(0, 0, this.width, this.height, 0xFF000000);
         float glow = 0.5F + 0.5F * (float) Math.sin((line * PER_LINE + time) * 0.03F);
-        g.fillGradient(0, 0, this.width / 2, this.height, ((int) (glow * 40) << 24) | 0x1E4FD8, 0x00000000);
+        g.fillGradient(0, 0, this.width / 2, this.height, ((int) (glow * 40) << 24) | 0x2FE6C0, 0x00000000);
         g.fillGradient(this.width / 2, 0, this.width, this.height, 0x00000000, ((int) ((1 - glow) * 40) << 24) | 0x777777);
         com.mojang.blaze3d.systems.RenderSystem.enableBlend();
         g.blit(VIGNETTE, 0, 0, this.width, this.height, 0, 0, 256, 256, 256, 256);
@@ -81,7 +81,7 @@ public class PrologueScreen extends Screen {
         if (line <= LINES) {
             float a = Math.min(1F, time / 15F) * Math.min(1F, (PER_LINE - time) / 12F);
             int alpha = Mth.clamp((int) (a * 255), 5, 255);
-            Component text = Component.translatable("story.rpduel.prologue." + line);
+            Component text = ModernUI.tr("story.rpduel.prologue." + line);
             boolean title = line == LINES;
             float scale = title ? 2.4F : 1.4F;
             List<FormattedCharSequence> lines = this.font.split(text, (int) (this.width * 0.75F / scale));
@@ -89,11 +89,16 @@ public class PrologueScreen extends Screen {
             g.pose().translate(this.width / 2F, this.height / 2F - lines.size() * 6 * scale, 0);
             g.pose().scale(scale, scale, 1F);
             for (int i = 0; i < lines.size(); i++) {
-                g.drawCenteredString(this.font, lines.get(i), 0, i * 11, (alpha << 24) | (title ? 0xE8C35A : 0xF2E6C8));
+                g.drawString(this.font, lines.get(i), -this.font.width(lines.get(i)) / 2, i * 11, (alpha << 24) | (title ? 0x2FE6C0 : 0xE8EEF2), false);
             }
             g.pose().popPose();
         }
-        g.drawCenteredString(this.font, Component.translatable("screen.rpduel.prologue.hint"), this.width / 2, this.height - 16, 0x66FFFFFF);
+        ModernUI.center(g, Component.translatable("screen.rpduel.prologue.hint"), this.width / 2, this.height - 18, 0x88FFFFFF);
+        if (line <= LINES) {
+            int bw = 80;
+            g.fill(this.width / 2 - bw / 2, this.height - 26, this.width / 2 + bw / 2, this.height - 25, 0x33FFFFFF);
+            g.fill(this.width / 2 - bw / 2, this.height - 26, this.width / 2 - bw / 2 + (int) (bw * ((line - 1) + time / PER_LINE) / LINES), this.height - 25, ModernUI.TEAL);
+        }
     }
 
     @Override

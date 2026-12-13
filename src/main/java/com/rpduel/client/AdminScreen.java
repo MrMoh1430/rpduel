@@ -65,11 +65,18 @@ public class AdminScreen extends Screen {
     }
 
     private Button btn(int x, int y, int w, String key, Button.OnPress press) {
-        return addRenderableWidget(Button.builder(Component.translatable(key), press).bounds(x, y, w, 20).build());
+        return addRenderableWidget(new ModernButton(x, y, w, 20, Component.translatable(key), press));
     }
 
     private Button btn(int x, int y, int w, Component label, Button.OnPress press) {
-        return addRenderableWidget(Button.builder(label, press).bounds(x, y, w, 20).build());
+        int accent = ModernUI.TEAL;
+        var c = label.getStyle().getColor();
+        if (c != null) accent = 0xFF000000 | c.getValue();
+        return addRenderableWidget(new ModernButton(x, y, w, 20, label, accent, false, press));
+    }
+
+    private Button tabBtn(int x, int y, int w, String key, boolean active, Button.OnPress press) {
+        return addRenderableWidget(new ModernButton(x, y, w, 20, Component.translatable(key), ModernUI.TEAL, active, press));
     }
 
     @Override
@@ -78,8 +85,7 @@ public class AdminScreen extends Screen {
         String[] tabs = {"admin.rpduel.tab.players", "admin.rpduel.tab.story", "admin.rpduel.tab.narrator"};
         for (int i = 0; i < 3; i++) {
             int idx = i;
-            Button b = btn(cx - 165 + i * 112, 22, 106, tabs[i], x -> { tab = idx; rebuildWidgets(); });
-            b.active = tab != i;
+            tabBtn(cx - 165 + i * 112, 22, 106, tabs[i], tab == i, x -> { tab = idx; rebuildWidgets(); });
         }
         switch (tab) {
             case 0 -> initPlayers(cx);
@@ -96,22 +102,24 @@ public class AdminScreen extends Screen {
     private void initPlayers(int cx) {
         int pages = Math.max(1, (rows.size() + PER_PAGE - 1) / PER_PAGE);
         page = Math.min(page, pages - 1);
-        int x0 = cx - 185;
+        int x0 = cx - 200;
         int y = 52;
         for (int i = page * PER_PAGE; i < Math.min(rows.size(), (page + 1) * PER_PAGE); i++) {
             Row r = rows.get(i);
-            int bx = x0 + 96;
-            btn(bx, y, 34, Component.translatable("admin.rpduel.p.blue").withStyle(ChatFormatting.BLUE),
+            int bx = x0 + 86;
+            btn(bx, y, 32, Component.translatable("admin.rpduel.p.blue").withStyle(ChatFormatting.BLUE),
                     b -> act("team", t -> { t.putUUID("u", r.id()); t.putInt("t", 0); }));
-            btn(bx += 36, y, 34, Component.translatable("admin.rpduel.p.gray").withStyle(ChatFormatting.GRAY),
+            btn(bx += 34, y, 32, Component.translatable("admin.rpduel.p.gray").withStyle(ChatFormatting.GRAY),
                     b -> act("team", t -> { t.putUUID("u", r.id()); t.putInt("t", 1); }));
-            btn(bx += 36, y, 26, "admin.rpduel.p.none",
+            btn(bx += 34, y, 24, "admin.rpduel.p.none",
                     b -> act("team", t -> { t.putUUID("u", r.id()); t.putInt("t", -1); }));
-            btn(bx += 28, y, 46, "admin.rpduel.p.base", b -> act("tp_base", t -> t.putUUID("u", r.id())));
-            btn(bx += 48, y, 40, "admin.rpduel.p.here", b -> act("tp_here", t -> t.putUUID("u", r.id())));
-            btn(bx += 42, y, 40, "admin.rpduel.p.goto", b -> act("tp_to", t -> t.putUUID("u", r.id())));
-            btn(bx += 42, y, 44, Component.translatable(r.frozen() ? "admin.rpduel.p.unfreeze" : "admin.rpduel.p.freeze")
+            btn(bx += 26, y, 40, "admin.rpduel.p.base", b -> act("tp_base", t -> t.putUUID("u", r.id())));
+            btn(bx += 42, y, 36, "admin.rpduel.p.here", b -> act("tp_here", t -> t.putUUID("u", r.id())));
+            btn(bx += 38, y, 38, "admin.rpduel.p.goto", b -> act("tp_to", t -> t.putUUID("u", r.id())));
+            btn(bx += 40, y, 40, Component.translatable(r.frozen() ? "admin.rpduel.p.unfreeze" : "admin.rpduel.p.freeze")
                     .withStyle(r.frozen() ? ChatFormatting.AQUA : ChatFormatting.WHITE), b -> act("freeze", t -> t.putUUID("u", r.id())));
+            btn(bx += 42, y, 44, Component.translatable("admin.rpduel.p.possess").withStyle(ChatFormatting.LIGHT_PURPLE),
+                    b -> act("possess_player", t -> t.putUUID("u", r.id())));
             y += 23;
         }
         if (pages > 1) {
@@ -152,6 +160,12 @@ public class AdminScreen extends Screen {
         btn(x3, y, w, "admin.rpduel.s.final_altar", b -> act("final_altar", t -> {}));
         y += 24;
         btn(x1, y, w, "admin.rpduel.s.final_here", b -> act("final_here", t -> {}));
+        btn(x2, y, w, Component.translatable("admin.rpduel.s.ending_music").withStyle(ChatFormatting.GOLD), b -> act("ending_music", t -> {}));
+        y += 30;
+        btn(x1, y, w, Component.translatable("admin.rpduel.s.possess_blue").withStyle(ChatFormatting.LIGHT_PURPLE), b -> act("possess_char", t -> t.putInt("t", 0)));
+        btn(x2, y, w, Component.translatable("admin.rpduel.s.possess_gray").withStyle(ChatFormatting.LIGHT_PURPLE), b -> act("possess_char", t -> t.putInt("t", 1)));
+        btn(x3, y, w, "admin.rpduel.s.possess_stop", b -> act("possess_stop", t -> {}));
+        y += 24;
         btn(x3, y, w, Component.translatable(confirmReset ? "admin.rpduel.s.reset_confirm" : "admin.rpduel.s.reset")
                 .withStyle(ChatFormatting.RED), b -> {
             if (confirmReset) { confirmReset = false; act("reset", t -> {}); }
@@ -201,19 +215,21 @@ public class AdminScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        this.renderBackground(g);
-        g.drawCenteredString(this.font, this.title.copy().withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), this.width / 2, 8, 0xFFFFFF);
         int cx = this.width / 2;
+        g.fill(0, 0, this.width, this.height, 0xC80B1118);
+        ModernUI.card(g, cx - 206, 4, cx + 206, this.height - 30);
+        ModernUI.center(g, this.title, cx, 9, ModernUI.TEAL);
         if (tab == 0) {
             int y = 52;
-            int x0 = cx - 185;
-            if (rows.isEmpty()) g.drawCenteredString(this.font, Component.translatable("admin.rpduel.p.empty"), cx, 70, 0xAAAAAA);
+            int x0 = cx - 200;
+            if (rows.isEmpty()) ModernUI.center(g, Component.translatable("admin.rpduel.p.empty"), cx, 70, ModernUI.MUTED);
             for (int i = page * PER_PAGE; i < Math.min(rows.size(), (page + 1) * PER_PAGE); i++) {
                 Row r = rows.get(i);
                 int color = r.team() == 0 ? 0xFF5B8CFF : r.team() == 1 ? 0xFFBDBDBD : 0xFFFFFFFF;
                 String name = (r.op() ? "★ " : "") + r.name();
-                if (this.font.width(name) > 92) name = this.font.plainSubstrByWidth(name, 88) + "..";
-                g.drawString(this.font, name, x0, y + 6, color, true);
+                if (this.font.width(name) > 80) name = this.font.plainSubstrByWidth(name, 76) + "..";
+                ModernUI.round(g, x0 - 4, y - 1, cx + 201, y + 21, 3, 0x40FFFFFF & 0x22FFFFFF);
+                ModernUI.text(g, Component.literal(name), x0, y + 6, color);
                 y += 23;
             }
         } else if (tab == 1) {
@@ -223,14 +239,14 @@ public class AdminScreen extends Screen {
                 Component line = Component.translatable("admin.rpduel.s.status",
                         Integer.bitCount(mask[0]), score[0], Integer.bitCount(mask[1]), score[1],
                         Component.translatable("admin.rpduel.phase." + data.getInt("phase")));
-                g.drawCenteredString(this.font, line, cx, 44, 0xFFFFD700);
+                ModernUI.center(g, line, cx, 44, ModernUI.GOLD);
             }
             g.drawCenteredString(this.font, Component.translatable("admin.rpduel.s.bases",
                     Component.translatable(data.getBoolean("base0") ? "gui.yes" : "gui.no"),
-                    Component.translatable(data.getBoolean("base1") ? "gui.yes" : "gui.no")), cx, this.height - 40, 0xFFAAAAAA);
+                    Component.translatable(data.getBoolean("base1") ? "gui.yes" : "gui.no")), cx, this.height - 44, ModernUI.MUTED);
         } else {
-            g.drawString(this.font, Component.translatable("admin.rpduel.n.label"), cx - 196, 48, 0xFFDDDDDD, true);
-            g.drawString(this.font, Component.translatable("admin.rpduel.n.chapters"), cx - 196, 110, 0xFFDDDDDD, true);
+            ModernUI.text(g, Component.translatable("admin.rpduel.n.label"), cx - 196, 48, ModernUI.MUTED);
+            ModernUI.text(g, Component.translatable("admin.rpduel.n.chapters"), cx - 196, 110, ModernUI.MUTED);
         }
         super.render(g, mouseX, mouseY, partialTick);
     }

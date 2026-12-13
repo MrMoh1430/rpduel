@@ -3,7 +3,6 @@ package com.rpduel.client;
 import com.rpduel.ModEntities;
 import com.rpduel.entity.DuelFighter;
 import com.rpduel.network.StoryActionPacket;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -11,17 +10,11 @@ import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
-import java.util.List;
-
-/** "Choose your path": the Guardians of Light or the Legion of the Fortified. */
+/** "Choose your side": the Resistance or the Ash Corporation. */
 public class TeamScreen extends Screen {
     private DuelFighter blueModel, grayModel;
-    private int panelW, panelH, top;
+    private int cardW, cardH, top, age;
 
     public TeamScreen() {
         super(Component.translatable("screen.rpduel.team.title"));
@@ -29,22 +22,18 @@ public class TeamScreen extends Screen {
 
     @Override
     protected void init() {
-        panelW = Math.min(190, this.width / 2 - 24);
-        panelH = Math.min(210, this.height - 70);
-        top = 46;
-        int lx = this.width / 2 - panelW - 8;
-        int rx = this.width / 2 + 8;
-        addRenderableWidget(new ColoredButton(lx + 10, top + panelH - 30, panelW - 20, 22,
-                Component.translatable("screen.rpduel.team.join_blue").withStyle(ChatFormatting.BOLD),
-                0xFF1E4FD8, 0xFF3D6DFF, b -> pick(0)));
-        addRenderableWidget(new ColoredButton(rx + 10, top + panelH - 30, panelW - 20, 22,
-                Component.translatable("screen.rpduel.team.join_gray").withStyle(ChatFormatting.BOLD),
-                0xFF4A4A4A, 0xFF6E6E6E, b -> pick(1)));
+        cardW = Math.min(200, this.width / 2 - 26);
+        cardH = Math.min(220, this.height - 76);
+        top = 52;
+        int lx = this.width / 2 - cardW - 10;
+        int rx = this.width / 2 + 10;
+        addRenderableWidget(new ModernButton(lx + 12, top + cardH - 34, cardW - 24, 24,
+                Component.translatable("screen.rpduel.team.join_blue"), ModernUI.BLUE, true, b -> pick(0)));
+        addRenderableWidget(new ModernButton(rx + 12, top + cardH - 34, cardW - 24, 24,
+                Component.translatable("screen.rpduel.team.join_gray"), ModernUI.GRAY, true, b -> pick(1)));
         if (this.minecraft != null && this.minecraft.level != null) {
             blueModel = ModEntities.BLUE_FIGHTER.get().create(this.minecraft.level);
             grayModel = ModEntities.GRAY_FIGHTER.get().create(this.minecraft.level);
-            if (blueModel != null) blueModel.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD));
-            if (grayModel != null) grayModel.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.NETHERITE_SWORD));
         }
     }
 
@@ -59,40 +48,44 @@ public class TeamScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        g.fillGradient(0, 0, this.width, this.height, 0xF0050510, 0xF0100505);
-        g.pose().pushPose();
-        g.pose().translate(this.width / 2F, 16, 0);
-        g.pose().scale(2.2F, 2.2F, 1F);
-        g.drawCenteredString(this.font, this.title.copy().withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), 0, 0, 0xFFFFFF);
-        g.pose().popPose();
-
-        int lx = this.width / 2 - panelW - 8;
-        int rx = this.width / 2 + 8;
-        panel(g, lx, 0, mouseX, mouseY, blueModel);
-        panel(g, rx, 1, mouseX, mouseY, grayModel);
-        super.render(g, mouseX, mouseY, partialTick);
+    public void tick() {
+        age++;
     }
 
-    private void panel(GuiGraphics g, int x, int team, int mouseX, int mouseY, DuelFighter model) {
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        float k = ModernUI.ease((age + partialTick) / 12F);
+        g.fill(0, 0, this.width, this.height, ModernUI.BG);
+        g.fillGradient(0, 0, this.width / 2, this.height, 0x221E4FD8, 0x00000000);
+        g.fillGradient(this.width / 2, 0, this.width, this.height, 0x00000000, 0x18888888);
+        ModernUI.title(g, this.title, this.width / 2F, 14, 2.2F, ModernUI.TEXT);
+        ModernUI.center(g, Component.translatable("screen.rpduel.team.subtitle"), this.width / 2, 36, ModernUI.MUTED);
+
+        g.pose().pushPose();
+        g.pose().translate(0, (1 - k) * 18, 0);
+        int lx = this.width / 2 - cardW - 10;
+        int rx = this.width / 2 + 10;
+        card(g, lx, 0, mouseX, mouseY, blueModel);
+        card(g, rx, 1, mouseX, mouseY, grayModel);
+        super.render(g, mouseX, mouseY, partialTick);
+        g.pose().popPose();
+    }
+
+    private void card(GuiGraphics g, int x, int team, int mouseX, int mouseY, DuelFighter model) {
         boolean blue = team == 0;
-        int border = blue ? 0xFF2F6BFF : 0xFF8A8A8A;
-        g.fill(x - 1, top - 1, x + panelW + 1, top + panelH + 1, border);
-        g.fill(x, top, x + panelW, top + panelH, blue ? 0xEE0B1A40 : 0xEE161616);
-        g.drawCenteredString(this.font, Component.translatable(blue ? "team.rpduel.blue.full" : "team.rpduel.gray.full")
-                .withStyle(blue ? ChatFormatting.BLUE : ChatFormatting.GRAY, ChatFormatting.BOLD), x + panelW / 2, top + 6, 0xFFFFFF);
+        boolean hot = mouseX >= x && mouseX <= x + cardW && mouseY >= top && mouseY <= top + cardH;
+        int accent = blue ? ModernUI.BLUE : ModernUI.GRAY;
+        if (hot) ModernUI.round(g, x - 3, top - 3, x + cardW + 3, top + cardH + 3, 6, ModernUI.alpha(accent, 0.25F));
+        ModernUI.card(g, x, top, x + cardW, top + cardH, ModernUI.PANEL, ModernUI.alpha(accent, hot ? 1F : 0.5F));
+        g.fill(x + 8, top + 22, x + cardW - 8, top + 23, ModernUI.alpha(accent, 0.6F));
+        ModernUI.center(g, Component.translatable(blue ? "team.rpduel.blue.full" : "team.rpduel.gray.full"),
+                x + cardW / 2, top + 9, accent | 0xFF000000);
         if (model != null) {
-            InventoryScreen.renderEntityInInventoryFollowsMouse(g, x + panelW / 2, top + 92, 34,
-                    (float) (x + panelW / 2 - mouseX), (float) (top + 40 - mouseY), model);
+            InventoryScreen.renderEntityInInventoryFollowsMouse(g, x + cardW / 2, top + 100, 36,
+                    (float) (x + cardW / 2 - mouseX), (float) (top + 45 - mouseY), model);
         }
-        List<FormattedCharSequence> lines = this.font.split(
-                Component.translatable(blue ? "team.rpduel.blue.desc" : "team.rpduel.gray.desc"), panelW - 16);
-        int y = top + 100;
-        for (FormattedCharSequence line : lines) {
-            if (y > top + panelH - 42) break;
-            g.drawCenteredString(this.font, line, x + panelW / 2, y, 0xFFDDDDDD);
-            y += 10;
-        }
+        ModernUI.paragraph(g, Component.translatable(blue ? "team.rpduel.blue.desc" : "team.rpduel.gray.desc"),
+                x + cardW / 2, top + 108, cardW - 20, 0xFFC9D3DC, 10);
     }
 
     @Override

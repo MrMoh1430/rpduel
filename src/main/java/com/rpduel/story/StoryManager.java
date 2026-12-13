@@ -131,6 +131,13 @@ public final class StoryManager {
         for (ServerPlayer p : to) send(p, StoryPacket.NARRATE, t);
     }
 
+    /** Play the ending song (rpduel:ending_music, replaceable with a resource pack) for these players. */
+    public static void playEndingMusic(Collection<ServerPlayer> to) {
+        CompoundTag t = new CompoundTag();
+        t.putString("sound", "rpduel:ending_music");
+        for (ServerPlayer p : to) send(p, StoryPacket.MUSIC, t);
+    }
+
     public static void broadcast(MinecraftServer server, Component msg) {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) p.sendSystemMessage(msg);
     }
@@ -159,6 +166,8 @@ public final class StoryManager {
         t.putInt("countdown", Math.max(0, d.countdown / 20));
         t.putInt("team", d.team(p.getUUID()));
         t.putBoolean("admin", p.hasPermissions(2));
+        t.putBoolean("possessing", Possession.isPossessing(p));
+        t.putBoolean("puppet", Possession.isPuppet(p.getUUID()));
         send(p, StoryPacket.STATE, t);
     }
 
@@ -219,7 +228,7 @@ public final class StoryManager {
     public static ItemStack book(int team) {
         ItemStack b = new ItemStack(Items.WRITTEN_BOOK);
         CompoundTag tag = b.getOrCreateTag();
-        tag.putString("title", "War of the Shards");
+        tag.putString("title", "Blackout");
         tag.putString("author", "Qalaa");
         ListTag pages = new ListTag();
         String[] keys = {"p1", "p2", "p3", "p4", "p5", "p6", team == BLUE ? "p7_blue" : "p7_gray", "p8"};
@@ -426,12 +435,11 @@ public final class StoryManager {
         discardChampion(server, t);
         spawnChampion(level, altarPos, t);
 
-        LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
-        if (bolt != null) {
-            bolt.moveTo(Vec3.atBottomCenterOf(altarPos.above()));
-            bolt.setVisualOnly(true);
-            level.addFreshEntity(bolt);
-        }
+        Vec3 top = Vec3.atBottomCenterOf(altarPos.above());
+        level.sendParticles(ParticleTypes.FLASH, top.x, top.y + 1, top.z, 1, 0, 0, 0, 0);
+        level.sendParticles(ParticleTypes.LARGE_SMOKE, top.x, top.y + 0.5, top.z, 60, 1.2, 0.6, 1.2, 0.04);
+        level.sendParticles(t == BLUE ? ParticleTypes.GLOW : ParticleTypes.ASH, top.x, top.y + 1, top.z, 80, 1.0, 1.2, 1.0, 0.05);
+        level.playSound(null, altarPos, SoundEvents.FIREWORK_ROCKET_BLAST, SoundSource.HOSTILE, 2.0F, 0.5F);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             p.playNotifySound(t == BLUE ? SoundEvents.BEACON_ACTIVATE : SoundEvents.WITHER_SPAWN, SoundSource.MASTER, 1.0F, t == BLUE ? 0.8F : 1.0F);
         }
@@ -480,6 +488,7 @@ public final class StoryManager {
             ServerLevel lv = levelOf(server, d.altarDim[t]);
             if (lv == null || !lv.isLoaded(d.altar[t])) continue;
             Entity e = CHAMPION[t] == null ? null : lv.getEntity(CHAMPION[t]);
+            if (e != null && Possession.isPossessedEntity(e.getUUID())) continue;
             if (!(e instanceof DuelFighter champ) || !champ.isAlive()) {
                 spawnChampion(lv, d.altar[t], t);
                 continue;
@@ -582,6 +591,7 @@ public final class StoryManager {
         d.phase = StoryData.ENDED;
         d.ending = winner;
         d.setDirty();
+        playEndingMusic(server.getPlayerList().getPlayers());
         if (winner == BLUE) {
             server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(true, server);
             for (ServerLevel lv : server.getAllLevels()) lv.setDayTime(1000);

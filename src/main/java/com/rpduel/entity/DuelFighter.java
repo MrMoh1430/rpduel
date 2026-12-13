@@ -122,7 +122,8 @@ public class DuelFighter extends PathfinderMob {
     }
 
     public void equipForDuel() {
-        this.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(isBlue() ? Items.DIAMOND_SWORD : Items.NETHERITE_SWORD));
+        // Hand-to-hand: no weapons.
+        this.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             this.setDropChance(slot, 0.0F);
         }

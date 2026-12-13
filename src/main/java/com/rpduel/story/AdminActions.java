@@ -69,6 +69,10 @@ public final class AdminActions {
             case "tp_here" -> { if (target != null) StoryManager.teleport(target, dim(admin), admin.blockPosition()); }
             case "tp_to" -> { if (target != null) StoryManager.teleport(admin, dim(target), target.blockPosition()); }
             case "freeze" -> { if (target != null) toggleFreeze(target); }
+            case "possess_player" -> { if (target != null) Possession.possessPlayer(admin, target); }
+            case "possess_char" -> Possession.possessCharacter(admin, team);
+            case "possess_stop" -> Possession.stop(admin);
+            case "ending_music" -> StoryManager.playEndingMusic(server.getPlayerList().getPlayers());
 
             // ---------------- separation
             case "set_base" -> {

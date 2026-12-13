@@ -105,6 +105,10 @@ public final class Cutscene {
         mc.getSoundManager().play(music);
     }
 
+    public static void stopAllMusic() {
+        stopMusic();
+    }
+
     private static void stopMusic() {
         if (music != null) {
             music.fadeOut();
@@ -529,7 +533,7 @@ public final class Cutscene {
             g.fill(w - stripe, y, w, y + 38, (alpha << 24) | color);
             g.fill(w - stripe, y, w, y + 2, ((int) (a * 255) << 24) | 0xFFD700);
         }
-        Component name = Component.translatable(blue ? "entity.rpduel.blue_fighter" : "entity.rpduel.gray_fighter");
+        Component name = ModernUI.tr(blue ? "entity.rpduel.blue_fighter" : "entity.rpduel.gray_fighter");
         float scale = 2.6F;
         float tw = font.width(name) * scale;
         float x = blue ? 14 - (1 - in) * 250 : w - 14 - tw + (1 - in) * 250;
@@ -554,8 +558,8 @@ public final class Cutscene {
         g.fill(w - 21 - bw, y - 1, w - 19, y + 7, 0xFF000000);
         g.fill(w - 20 - bw, y, w - 20, y + 6, 0xFF3A1010);
         g.fill(w - 20 - bw, y, w - 20 - bw + (int) (bw * fg), y + 6, 0xFFB5B5B5);
-        g.drawString(font, Component.translatable("entity.rpduel.blue_fighter"), 20, y - 11, 0xFF6F9BFF, true);
-        Component gn = Component.translatable("entity.rpduel.gray_fighter");
+        g.drawString(font, ModernUI.tr("entity.rpduel.blue_fighter"), 20, y - 11, 0xFF6F9BFF, true);
+        Component gn = ModernUI.tr("entity.rpduel.gray_fighter");
         g.drawString(font, gn, w - 20 - font.width(gn), y - 11, 0xFFCFCFCF, true);
         g.drawCenteredString(font, Component.literal("VS"), w / 2, y - 1, 0xFFFFD700);
     }
@@ -571,8 +575,9 @@ public final class Cutscene {
         g.pose().pushPose();
         g.pose().translate(x, y, 0);
         g.pose().scale(scale, scale, 1F);
-        int tw = font.width(c);
-        g.drawString(font, c, -tw / 2, -4, textColor(rgb, a), true);
+        Component m = ModernUI.t(c);
+        int tw = font.width(m);
+        g.drawString(font, m, -tw / 2, -4, textColor(rgb, a), true);
         g.pose().popPose();
     }
 

@@ -1,7 +1,4 @@
 {
-  "fight_music": {
-    "sounds": [
-      { "name": "rpduel:fight_music", "stream": true }
-    ]
-  }
+  "fight_music": { "sounds": [ { "name": "rpduel:fight_music", "stream": true } ] },
+  "ending_music": { "sounds": [ { "name": "rpduel:ending_music", "stream": true } ] }
 }

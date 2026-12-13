@@ -256,7 +256,7 @@ public final class DuelManager {
         if (t == 78) blue.playAnim(A_STANCE);
         if (t == 100) { gray.playAnim(A_OVERHEAD); }
         if (t == 105) {
-            sound(level, gray.position(), SoundEvents.ANVIL_LAND, 0.4F, 0.6F);
+            sound(level, gray.position(), SoundEvents.PLAYER_ATTACK_STRONG, 1.0F, 0.6F);
             particles(level, ParticleTypes.CRIT, gray.position().add(duel.axis().scale(-1.2)), 15, 0.2, 0.1, 0.2, 0.3);
         }
         placeBoth(duel, blue, gray);
@@ -270,14 +270,13 @@ public final class DuelManager {
     }
 
     private static void entrance(ServerLevel level, DuelFighter f) {
-        LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
-        if (bolt != null) {
-            bolt.moveTo(f.getX(), f.getY(), f.getZ());
-            bolt.setVisualOnly(true);
-            level.addFreshEntity(bolt);
-        }
-        particles(level, ParticleTypes.SOUL_FIRE_FLAME, f.position().add(0, 0.2, 0), 40, 0.6, 0.1, 0.6, 0.08);
-        particles(level, ParticleTypes.LARGE_SMOKE, f.position().add(0, 0.5, 0), 20, 0.5, 0.4, 0.5, 0.02);
+        // Modern entrance: a camera-flash pop and a wall of smoke.
+        particles(level, ParticleTypes.FLASH, f.position().add(0, 1.2, 0), 1, 0, 0, 0, 0);
+        particles(level, ParticleTypes.CAMPFIRE_COSY_SMOKE, f.position().add(0, 0.2, 0), 25, 0.8, 0.1, 0.8, 0.01);
+        particles(level, ParticleTypes.LARGE_SMOKE, f.position().add(0, 0.5, 0), 30, 0.6, 0.4, 0.6, 0.03);
+        particles(level, f.isBlue() ? ParticleTypes.GLOW : ParticleTypes.ASH, f.position().add(0, 1, 0), 40, 0.5, 0.8, 0.5, 0.05);
+        sound(level, f.position(), SoundEvents.FIREWORK_ROCKET_BLAST, 1.5F, 0.6F);
+        sound(level, f.position(), SoundEvents.FIRE_EXTINGUISH, 0.8F, 0.6F);
     }
 
     // ================================================================== fight choreography
@@ -353,13 +352,13 @@ public final class DuelManager {
                     Vec3 mid = midpoint(duel);
                     particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
                     particles(level, ParticleTypes.CRIT, mid, 25, 0.1, 0.1, 0.1, 0.3);
-                    sound(level, mid, SoundEvents.ANVIL_LAND, 0.7F, 1.8F);
+                    sound(level, mid, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.0F, 0.6F);
                     sound(level, mid, SoundEvents.WARDEN_SONIC_CHARGE, 0.8F, 1.6F);
                 }
                 if (t > 8 && t < 26) {
                     double push = Math.sin(t * 0.9) * 0.08;
                     s[0] = -1.05 + push; s[1] = 1.05 + push;
-                    if (t % 4 == 0) particles(level, ParticleTypes.ELECTRIC_SPARK, midpoint(duel), 8, 0.1, 0.1, 0.1, 0.25);
+                    if (t % 4 == 0) particles(level, ParticleTypes.CLOUD, duel.world(0).add(duel.world(1)).scale(0.5).add(0, 0.05, 0), 4, 0.4, 0.02, 0.4, 0.02);
                 }
                 if (t == 26) {
                     f[0].playAnim(A_HIT); f[1].playAnim(A_HIT);
@@ -367,7 +366,6 @@ public final class DuelManager {
                     particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
                     particles(level, ParticleTypes.EXPLOSION, mid, 1, 0, 0, 0, 0);
                     particles(level, ParticleTypes.CRIT, mid, 50, 0.2, 0.2, 0.2, 0.9);
-                    particles(level, ParticleTypes.LAVA, mid, 8, 0.1, 0.1, 0.1, 0);
                     sound(level, mid, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.2F, 0.7F);
                     sound(level, mid, SoundEvents.GENERIC_EXPLODE, 0.4F, 1.6F);
                     duel.snap();
@@ -647,6 +645,7 @@ public final class DuelManager {
             if (t == 52) {
                 W.playAnim(A_VICTORY);
                 announce(level, W, duel.chooser == null ? null : viewer, blueWins);
+                if (duel.chooser != null && viewer != null) com.rpduel.story.StoryManager.playEndingMusic(java.util.List.of(viewer));
                 firework(level, W, blueWins);
             }
             if (t == 64) firework(level, W, blueWins);
@@ -681,11 +680,11 @@ public final class DuelManager {
         if (!duel.leaving) place(W, W.position(), viewer.getEyePosition());
         if (blueWins) {
             if (a == 12) {
-                ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
-                sword.enchant(Enchantments.SHARPNESS, 5);
+                ItemStack sword = new ItemStack(Items.LEATHER_HELMET); // the Unknown's mask
+                if (sword.getItem() instanceof net.minecraft.world.item.DyeableLeatherItem dye) dye.setColor(sword, 0x1A2A4A);
+                sword.enchant(Enchantments.ALL_DAMAGE_PROTECTION, 4);
                 sword.enchant(Enchantments.UNBREAKING, 3);
                 sword.setHoverName(Component.translatable("item.rpduel.blue_sword").withStyle(ChatFormatting.BLUE, ChatFormatting.BOLD));
-                W.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
                 if (!viewer.getInventory().add(sword)) viewer.drop(sword, false);
                 sound(level, viewer.position(), SoundEvents.ITEM_PICKUP, 1.0F, 0.8F);
                 sound(level, viewer.position(), SoundEvents.PLAYER_LEVELUP, 1.0F, 1.2F);
@@ -833,12 +832,12 @@ public final class DuelManager {
         return duel.world(0).add(duel.world(1)).scale(0.5).add(0, 1.3, 0);
     }
 
+    /** A blocked punch/kick: impact burst + thud. */
     private static void spark(ServerLevel level, Vec3 p, float pitch) {
-        particles(level, ParticleTypes.CRIT, p, 25, 0.15, 0.15, 0.15, 0.6);
-        particles(level, ParticleTypes.ENCHANTED_HIT, p, 12, 0.2, 0.2, 0.2, 0.4);
-        particles(level, ParticleTypes.ELECTRIC_SPARK, p, 8, 0.1, 0.1, 0.1, 0.3);
-        sound(level, p, SoundEvents.ANVIL_LAND, 0.35F, 1.6F * pitch);
-        sound(level, p, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 0.8F, pitch);
+        particles(level, ParticleTypes.CRIT, p, 18, 0.15, 0.15, 0.15, 0.5);
+        particles(level, ParticleTypes.POOF, p, 4, 0.1, 0.1, 0.1, 0.02);
+        sound(level, p, SoundEvents.PLAYER_ATTACK_STRONG, 0.9F, 0.8F * pitch);
+        sound(level, p, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 0.7F, 1.1F * pitch);
     }
 
     private static void damage(ServerLevel level, DuelFighter victim, DuelFighter attacker, float amount) {

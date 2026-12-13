@@ -33,6 +33,12 @@ public final class ClientStory {
 
     public static final KeyMapping ADMIN_KEY = new KeyMapping("key.rpduel.admin",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "key.categories.rpduel");
+    public static final KeyMapping[] ACT_KEYS = {
+            new KeyMapping("key.rpduel.act_punch", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, "key.categories.rpduel"),
+            new KeyMapping("key.rpduel.act_kick", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_X, "key.categories.rpduel"),
+            new KeyMapping("key.rpduel.act_spin", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C, "key.categories.rpduel"),
+            new KeyMapping("key.rpduel.act_pose", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, "key.categories.rpduel")};
+    public static boolean possessing, puppet;
 
     public static int[] mask = {0, 0};
     public static int[] score = {0, 0};
@@ -65,6 +71,8 @@ public final class ClientStory {
                 countdown = d.getInt("countdown");
                 team = d.getInt("team");
                 admin = d.getBoolean("admin");
+                possessing = d.getBoolean("possessing");
+                puppet = d.getBoolean("puppet");
                 hasState = true;
             }
             case StoryPacket.NARRATE -> {
@@ -74,6 +82,13 @@ public final class ClientStory {
                     String prefix = d.getString("prefix");
                     for (int i = 1; i <= d.getInt("count"); i++) QUEUE.add(Component.translatable(prefix + "." + i));
                 }
+            }
+            case StoryPacket.MUSIC -> {
+                Cutscene.stopAllMusic();
+                mc.getSoundManager().play(new net.minecraft.client.resources.sounds.SimpleSoundInstance(
+                        new net.minecraft.resources.ResourceLocation(d.getString("sound")),
+                        net.minecraft.sounds.SoundSource.RECORDS, 0.9F, 1.0F, net.minecraft.util.RandomSource.create(),
+                        false, 0, net.minecraft.client.resources.sounds.SoundInstance.Attenuation.NONE, 0, 0, 0, true));
             }
             case StoryPacket.ADMIN_OPEN -> {
                 if (mc.screen instanceof AdminScreen a) a.update(d);
@@ -96,6 +111,15 @@ public final class ClientStory {
         Minecraft mc = Minecraft.getInstance();
         while (ADMIN_KEY.consumeClick()) {
             if (mc.player != null) sendAction(StoryActionPacket.ADMIN_REQUEST, new CompoundTag());
+        }
+        for (int i = 0; i < ACT_KEYS.length; i++) {
+            while (ACT_KEYS[i].consumeClick()) {
+                if (possessing && mc.screen == null) {
+                    CompoundTag t = new CompoundTag();
+                    t.putInt("act", i);
+                    sendAction(StoryActionPacket.POSSESS_ACTION, t);
+                }
+            }
         }
         if (mc.level == null) {
             QUEUE.clear();
@@ -124,56 +148,60 @@ public final class ClientStory {
         Font font = mc.font;
         int w = g.guiWidth(), h = g.guiHeight();
         if (hasState) drawHud(g, font, w);
+        if (possessing || puppet) {
+            Component tip = Component.translatable(possessing ? "hud.rpduel.possessing" : "hud.rpduel.puppet");
+            int tw = font.width(ModernUI.t(tip)) + 20;
+            ModernUI.card(g, w / 2 - tw / 2, h - 58, w / 2 + tw / 2, h - 42, 0xD0111821, possessing ? ModernUI.GOLD : 0xFFB565D8);
+            ModernUI.center(g, tip, w / 2, h - 54, ModernUI.TEXT);
+        }
         if (current != null) drawNarration(g, font, w, h, currentTicks + e.getPartialTick());
     }
 
     private static void drawHud(GuiGraphics g, Font font, int w) {
-        int x = 4, y = 4;
-        g.fill(x - 2, y - 2, x + 128, y + 30, 0x88000000);
+        int x = 6, y = 6;
+        ModernUI.card(g, x, y, x + 138, y + 34, 0xC8111821, 0x4429E0C0);
         for (int t = 0; t < 2; t++) {
-            int ry = y + t * 14;
-            Component name = Component.translatable(t == 0 ? "team.rpduel.blue" : "team.rpduel.gray");
-            g.drawString(font, name, x, ry + 1, t == 0 ? 0xFF5B8CFF : 0xFFBDBDBD, true);
-            int dx = x + 50;
+            int ry = y + 4 + t * 15;
+            int accent = t == 0 ? ModernUI.BLUE : ModernUI.GRAY;
+            g.fill(x + 4, ry + 1, x + 6, ry + 10, accent);
+            ModernUI.text(g, Component.translatable(t == 0 ? "team.rpduel.blue" : "team.rpduel.gray"), x + 9, ry + 1, accent);
+            int dx = x + 52;
             for (Shard s : Shard.values()) {
                 boolean has = (mask[t] & s.bit()) != 0;
-                g.fill(dx, ry + 1, dx + 7, ry + 8, 0xFF000000);
-                g.fill(dx + 1, ry + 2, dx + 6, ry + 7, has ? 0xFF000000 | s.color : 0xFF333333);
-                dx += 9;
+                ModernUI.round(g, dx, ry + 3, dx + 9, ry + 8, 2, has ? 0xFF000000 | s.color : 0x33FFFFFF);
+                dx += 11;
             }
-            String pts = String.valueOf(score[t]);
-            g.drawString(font, pts, x + 98, ry + 1, 0xFFFFD700, true);
-            if (awake[t]) g.drawString(font, "★", x + 118, ry + 1, 0xFFFFD700, true);
+            ModernUI.text(g, Component.literal(String.valueOf(score[t])), x + 110, ry + 1, ModernUI.GOLD);
+            if (awake[t]) ModernUI.text(g, Component.literal("\u2605"), x + 127, ry + 1, ModernUI.TEAL);
         }
         if (team >= 0) {
             Component mine = Component.translatable("hud.rpduel.your_team",
                     Component.translatable(team == 0 ? "team.rpduel.blue" : "team.rpduel.gray")
                             .withStyle(team == 0 ? ChatFormatting.BLUE : ChatFormatting.GRAY));
-            g.drawString(font, mine, x, y + 32, 0xFFDDDDDD, true);
+            ModernUI.text(g, mine, x + 2, y + 38, ModernUI.MUTED);
         }
         if (phase == 1 && countdown > 0) {
             Component c = Component.translatable("hud.rpduel.countdown", countdown);
-            g.pose().pushPose();
-            g.pose().translate(w / 2F, 22, 0);
-            g.pose().scale(1.6F, 1.6F, 1F);
-            g.drawCenteredString(font, c, 0, 0, 0xFFFF5555);
-            g.pose().popPose();
+            int cw = font.width(ModernUI.t(c)) + 20;
+            ModernUI.card(g, w / 2 - cw / 2, 6, w / 2 + cw / 2, 22, 0xD0111821, ModernUI.RED);
+            ModernUI.center(g, c, w / 2, 10, ModernUI.TEXT);
         }
     }
 
     private static void drawNarration(GuiGraphics g, Font font, int w, int h, float t) {
         float a = Math.min(1F, t / 10F) * Math.min(1F, (currentDuration - t) / 15F);
         if (a <= 0.02F) return;
-        List<FormattedCharSequence> lines = font.split(current, (int) (w * 0.7F));
-        int lh = 12;
-        int boxH = lines.size() * lh + 12;
-        int y0 = (int) (h * 0.68F) - boxH / 2;
-        g.fill(0, y0, w, y0 + boxH, ((int) (a * 150) << 24));
-        g.fill(w / 2 - 60, y0, w / 2 + 60, y0 + 1, ((int) (a * 255) << 24) | 0xC9A227);
-        g.fill(w / 2 - 60, y0 + boxH - 1, w / 2 + 60, y0 + boxH, ((int) (a * 255) << 24) | 0xC9A227);
+        List<FormattedCharSequence> lines = font.split(ModernUI.t(current), (int) (w * 0.6F));
+        int lh = 11;
+        int maxW = 0;
+        for (FormattedCharSequence l : lines) maxW = Math.max(maxW, font.width(l));
+        int boxW = maxW + 28, boxH = lines.size() * lh + 12;
+        int y0 = (int) (h * 0.70F) - boxH / 2 + (int) ((1 - Math.min(1F, t / 8F)) * 6);
+        ModernUI.round(g, w / 2 - boxW / 2, y0, w / 2 + boxW / 2, y0 + boxH, 4, ModernUI.alpha(0xD8111821, a));
+        g.fill(w / 2 - boxW / 2 + 6, y0 + boxH - 2, w / 2 + boxW / 2 - 6, y0 + boxH - 1, ModernUI.alpha(ModernUI.TEAL, a));
         int alpha = Mth.clamp((int) (a * 255), 5, 255);
         for (int i = 0; i < lines.size(); i++) {
-            g.drawCenteredString(font, lines.get(i), w / 2, y0 + 7 + i * lh, (alpha << 24) | 0xF2E6C8);
+            g.drawString(font, lines.get(i), w / 2 - font.width(lines.get(i)) / 2, y0 + 7 + i * lh, (alpha << 24) | 0xE8EEF2, false);
         }
     }
 
@@ -184,6 +212,7 @@ public final class ClientStory {
         @SubscribeEvent
         public static void register(RegisterKeyMappingsEvent e) {
             e.register(ADMIN_KEY);
+            for (KeyMapping k : ACT_KEYS) e.register(k);
         }
     }
 }

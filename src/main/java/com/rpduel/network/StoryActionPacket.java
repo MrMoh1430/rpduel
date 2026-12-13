@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 
 /** Client -> server: team choice and admin panel actions. */
 public class StoryActionPacket {
-    public static final int TEAM_CHOICE = 0, ADMIN_REQUEST = 1, ADMIN_ACTION = 2;
+    public static final int TEAM_CHOICE = 0, ADMIN_REQUEST = 1, ADMIN_ACTION = 2, POSSESS_ACTION = 3;
 
     public final int type;
     public final CompoundTag data;
@@ -38,6 +38,7 @@ public class StoryActionPacket {
             case TEAM_CHOICE -> StoryManager.chooseTeam(p, d.getInt("team"), false);
             case ADMIN_REQUEST -> AdminActions.openPanel(p);
             case ADMIN_ACTION -> AdminActions.perform(p, d);
+            case POSSESS_ACTION -> com.rpduel.story.Possession.action(p, d.getInt("act"));
             default -> {
             }
         }
