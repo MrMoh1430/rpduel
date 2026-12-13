@@ -33,11 +33,6 @@ public final class Branding {
     public static void onScreenInit(ScreenEvent.Init.Post e) {
         if (!(e.getScreen() instanceof TitleScreen screen)) return;
         Minecraft.getInstance().getWindow().setTitle(TITLE);
-        int w = 200;
-        int x = screen.width / 2 - w / 2;
-        int y = screen.height / 4 + 48 - 26;
-        e.addListener(new ModernButton(x, y, w, 20,
-                Component.translatable("menu.rpduel.join"), ModernUI.TEAL, true, b -> join(screen)));
     }
 
     private static void join(TitleScreen parent) {
