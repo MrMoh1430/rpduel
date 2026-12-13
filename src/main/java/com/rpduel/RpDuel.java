@@ -22,6 +22,11 @@ public class RpDuel {
     public RpDuel() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ModEntities.ENTITIES.register(modBus);
+        ModItems.BLOCKS.register(modBus);
+        ModItems.ITEMS.register(modBus);
+        ModItems.TABS.register(modBus);
+        net.minecraftforge.fml.ModLoadingContext.get().registerConfig(
+                net.minecraftforge.fml.config.ModConfig.Type.CLIENT, ClientConfig.SPEC);
         modBus.addListener(this::commonSetup);
         modBus.addListener(this::registerAttributes);
         MinecraftForge.EVENT_BUS.register(this);

@@ -87,14 +87,22 @@ public final class DuelManager {
         int circleDir = 1;
         int dodgeSign = 1;
 
+        // who watches / decides
+        MinecraftServer server;
+        final java.util.List<UUID> viewers = new java.util.ArrayList<>();
+        UUID chooser;            // null = story mode (winner decided by the story)
+        UUID target;             // the player the winner walks to at the end
+        int autoWinner = 0;
+        java.util.function.IntConsumer onEnd = w -> {};
+
         // finale
         int winner = -1;
         int arrived = -1;
         boolean leaving;
         Vec3 leaveDir;
 
-        Duel(UUID viewer, ResourceKey<Level> dimension, DuelFighter blue, DuelFighter gray, int durationTicks) {
-            this.viewer = viewer;
+        Duel(UUID key, ResourceKey<Level> dimension, DuelFighter blue, DuelFighter gray, int durationTicks) {
+            this.viewer = key;
             this.dimension = dimension;
             this.ids[0] = blue.getUUID();
             this.ids[1] = gray.getUUID();
@@ -142,14 +150,55 @@ public final class DuelManager {
         level.addFreshEntity(gray);
         placeBoth(duel, blue, gray);
 
+        duel.server = viewer.getServer();
+        duel.viewers.add(viewer.getUUID());
+        duel.chooser = viewer.getUUID();
+        duel.target = viewer.getUUID();
         DUELS.put(viewer.getUUID(), duel);
-        sendCutscene(viewer, duel, CutscenePacket.START, duel.durationTicks);
+        sendCutscene(duel, CutscenePacket.START, duel.durationTicks);
+    }
+
+    public static final UUID STORY_KEY = UUID.fromString("00000000-0000-0000-0000-0000000a11a0");
+
+    public static boolean storyDuelRunning() {
+        return DUELS.containsKey(STORY_KEY);
+    }
+
+    /**
+     * Story mode: the final battle, watched by many players. The winner is decided by the story;
+     * afterwards the winner walks to {@code target} (may be null) and {@code onEnd} is called.
+     */
+    public static void startStory(ServerLevel level, Vec3 center, double angle, java.util.List<ServerPlayer> viewers,
+                                  int seconds, int winner, UUID target, java.util.function.IntConsumer onEnd) {
+        DuelFighter blue = ModEntities.BLUE_FIGHTER.get().create(level);
+        DuelFighter gray = ModEntities.GRAY_FIGHTER.get().create(level);
+        if (blue == null || gray == null) return;
+        Duel duel = new Duel(STORY_KEY, level.dimension(), blue, gray, seconds * 20);
+        duel.center = center;
+        duel.angle = angle;
+        duel.s[0] = -3.0;
+        duel.s[1] = 3.0;
+        for (DuelFighter f : new DuelFighter[]{blue, gray}) {
+            f.equipForDuel();
+            f.moveTo(center.x, center.y, center.z, 0, 0);
+        }
+        level.addFreshEntity(blue);
+        level.addFreshEntity(gray);
+        placeBoth(duel, blue, gray);
+        duel.server = level.getServer();
+        for (ServerPlayer p : viewers) duel.viewers.add(p.getUUID());
+        duel.chooser = null;
+        duel.target = target;
+        duel.autoWinner = winner;
+        duel.onEnd = onEnd;
+        DUELS.put(STORY_KEY, duel);
+        sendCutscene(duel, CutscenePacket.START, duel.durationTicks);
     }
 
     public static void stop(ServerPlayer viewer) {
         Duel duel = DUELS.remove(viewer.getUUID());
         if (duel != null) {
-            sendCutscene(viewer, duel, CutscenePacket.END, 0);
+            sendCutscene(duel, CutscenePacket.END, 0);
             removeFighters(viewer.getServer(), duel);
         }
     }
@@ -168,12 +217,15 @@ public final class DuelManager {
             ServerLevel level = server.getLevel(duel.dimension);
             if (level == null) { it.remove(); continue; }
             DuelFighter[] f = {fighter(level, duel.ids[0]), fighter(level, duel.ids[1])};
-            ServerPlayer viewer = server.getPlayerList().getPlayer(duel.viewer);
+            ServerPlayer viewer = duel.target == null ? null : server.getPlayerList().getPlayer(duel.target);
+            ServerPlayer chooserP = duel.chooser == null ? null : server.getPlayerList().getPlayer(duel.chooser);
             duel.ticks++;
 
             boolean scripted = duel.state == State.FINISHED || duel.state == State.HUNT;
-            if (!scripted && (f[0] == null || f[1] == null || viewer == null)) {
-                if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+            boolean lostChooser = duel.chooser != null && chooserP == null;
+            if (!scripted && (f[0] == null || f[1] == null || lostChooser)) {
+                sendCutscene(duel, CutscenePacket.END, 0);
+                duel.onEnd.accept(-1);
                 removeFighters(server, duel);
                 it.remove();
                 continue;
@@ -181,8 +233,8 @@ public final class DuelManager {
 
             boolean done = switch (duel.state) {
                 case INTRO -> { tickIntro(duel, level, f[0], f[1]); yield false; }
-                case FIGHTING -> { tickFight(duel, level, f[0], f[1], viewer); yield false; }
-                case STANDOFF -> { tickStandoff(duel, f[0], f[1], viewer); yield false; }
+                case FIGHTING -> { tickFight(duel, level, f[0], f[1]); yield false; }
+                case STANDOFF -> { tickStandoff(duel, level, f[0], f[1], chooserP); yield false; }
                 case FINISHED -> tickFinale(duel, level, f, viewer);
                 case HUNT -> tickHunt(duel, level, f, viewer);
             };
@@ -248,7 +300,7 @@ public final class DuelManager {
         return m;
     }
 
-    private static void tickFight(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray, ServerPlayer viewer) {
+    private static void tickFight(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray) {
         DuelFighter[] f = {blue, gray};
         runMove(duel, level, f);
         duel.moveT++;
@@ -264,7 +316,7 @@ public final class DuelManager {
                 Vec3 mid = duel.center;
                 level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 3.0F, 0.6F);
                 level.playSound(null, mid.x, mid.y, mid.z, SoundEvents.WARDEN_HEARTBEAT, SoundSource.HOSTILE, 2.0F, 0.8F);
-                sendCutscene(viewer, duel, CutscenePacket.STANDOFF, 0);
+                sendCutscene(duel, CutscenePacket.STANDOFF, 0);
             } else {
                 beginMove(duel, nextMove(duel), blue, gray);
             }
@@ -479,7 +531,7 @@ public final class DuelManager {
 
     // ================================================================== standoff + choice
 
-    private static void tickStandoff(Duel duel, DuelFighter blue, DuelFighter gray, ServerPlayer viewer) {
+    private static void tickStandoff(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray, ServerPlayer chooser) {
         float k = ease(Math.min(1F, duel.ticks / 20F));
         double mid = (duel.s0[0] + duel.s0[1]) / 2;
         duel.s[0] = Mth.lerp(k, duel.s0[0], mid - 2.2);
@@ -488,16 +540,25 @@ public final class DuelManager {
         duel.l[1] = Mth.lerp(k, duel.l0[1], 0);
         placeBoth(duel, blue, gray);
         if (duel.ticks == CHOICE_DELAY) {
-            ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer), new OpenChoicePacket());
+            if (chooser != null) {
+                ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> chooser), new OpenChoicePacket());
+            } else {
+                applyChoice(duel, level, duel.autoWinner);
+            }
         }
     }
 
     /** Called when the viewer presses Blue, Gray or the red Walk Away button. */
     public static void choose(ServerPlayer viewer, int choice) {
         Duel duel = DUELS.get(viewer.getUUID());
-        if (duel == null || duel.state != State.STANDOFF || duel.ticks < CHOICE_DELAY) return;
+        if (duel == null || !viewer.getUUID().equals(duel.chooser)) return;
+        if (duel.state != State.STANDOFF || duel.ticks < CHOICE_DELAY) return;
         ServerLevel level = viewer.getServer().getLevel(duel.dimension);
         if (level == null) return;
+        applyChoice(duel, level, choice);
+    }
+
+    private static void applyChoice(Duel duel, ServerLevel level, int choice) {
         DuelFighter blue = fighter(level, duel.ids[0]);
         DuelFighter gray = fighter(level, duel.ids[1]);
         if (blue == null || gray == null) return;
@@ -508,12 +569,12 @@ public final class DuelManager {
             duel.state = State.HUNT;
             blue.playAnim(A_STARE);
             gray.playAnim(A_STARE);
-            sendCutscene(viewer, duel, CutscenePacket.HUNT, 0);
+            sendCutscene(duel, CutscenePacket.HUNT, 0);
             return;
         }
         duel.winner = choice == CHOICE_BLUE ? 0 : 1;
         duel.state = State.FINISHED;
-        sendCutscene(viewer, duel, CutscenePacket.FINALE, duel.winner == 0 ? duel.blueNet : duel.grayNet);
+        sendCutscene(duel, CutscenePacket.FINALE, duel.winner == 0 ? duel.blueNet : duel.grayNet);
     }
 
     // ================================================================== finale
@@ -526,7 +587,8 @@ public final class DuelManager {
         double[] s = duel.s, h = duel.h, s0 = duel.s0;
 
         if (W == null) {
-            if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+            sendCutscene(duel, CutscenePacket.END, 0);
+            duel.onEnd.accept(w);
             return true;
         }
         boolean blueWins = W.isBlue();
@@ -584,7 +646,7 @@ public final class DuelManager {
             if (t == 44) W.playAnim(A_STANCE);
             if (t == 52) {
                 W.playAnim(A_VICTORY);
-                announce(level, W, viewer, blueWins);
+                announce(level, W, duel.chooser == null ? null : viewer, blueWins);
                 firework(level, W, blueWins);
             }
             if (t == 64) firework(level, W, blueWins);
@@ -596,11 +658,14 @@ public final class DuelManager {
             return false;
         }
 
-        // --- the twist: he comes for the viewer ---
-        if (viewer == null || viewer.level() != level || !viewer.isAlive()) return vanish(duel, level, W, viewer);
+        // --- the twist: he comes for the target player ---
+        boolean reachable = viewer != null && viewer.level() == level && viewer.isAlive()
+                && viewer.distanceToSqr(W) < 80 * 80;
+        if (!reachable) return t >= APPROACH_TICK + 30 && vanish(duel, level, W, viewer);
 
         if (duel.arrived < 0) {
             if (t == APPROACH_TICK) {
+                sendCutscene(duel, CutscenePacket.TARGET, viewer.getId());
                 W.playAnim(A_WALK);
                 if (!blueWins) sound(level, W.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.5F);
             }
@@ -625,7 +690,8 @@ public final class DuelManager {
                 sound(level, viewer.position(), SoundEvents.ITEM_PICKUP, 1.0F, 0.8F);
                 sound(level, viewer.position(), SoundEvents.PLAYER_LEVELUP, 1.0F, 1.2F);
                 particles(level, ParticleTypes.HAPPY_VILLAGER, viewer.position().add(0, 1.0, 0), 20, 0.4, 0.5, 0.4, 0.1);
-                sendCutscene(viewer, duel, CutscenePacket.GIFT, 0);
+                ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
+                        new CutscenePacket(CutscenePacket.GIFT, duel.blueNet, duel.grayNet, 0));
                 viewer.sendSystemMessage(Component.translatable("msg.rpduel.gift").withStyle(ChatFormatting.AQUA));
             }
             if (a == 22) W.playAnim(A_BOW);
@@ -654,7 +720,8 @@ public final class DuelManager {
         int t = duel.ticks;
         if (viewer == null || viewer.level() != level || !viewer.isAlive()) {
             for (DuelFighter x : f) if (x != null) vanish(duel, level, x, null);
-            if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+            sendCutscene(duel, CutscenePacket.END, 0);
+            duel.onEnd.accept(-1);
             return true;
         }
         if (t == 1) {
@@ -696,6 +763,8 @@ public final class DuelManager {
             if (a == 6) killViewer(duel, level, f[0] != null ? f[0] : f[1], viewer);
             if (a >= 30) {
                 for (DuelFighter x : f) if (x != null) vanish(duel, level, x, null);
+                sendCutscene(duel, CutscenePacket.END, 0);
+                duel.onEnd.accept(-1);
                 return true;
             }
         }
@@ -706,7 +775,8 @@ public final class DuelManager {
 
     private static void killViewer(Duel duel, ServerLevel level, DuelFighter killer, ServerPlayer viewer) {
         if (killer != null) killer.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
-        sendCutscene(viewer, duel, CutscenePacket.KILL, 0);
+        ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
+                new CutscenePacket(CutscenePacket.KILL, duel.blueNet, duel.grayNet, 0));
         sound(level, viewer.position(), SoundEvents.PLAYER_ATTACK_CRIT, 1.5F, 0.6F);
         particles(level, ParticleTypes.CRIT, viewer.position().add(0, 1.2, 0), 40, 0.3, 0.4, 0.3, 0.6);
         if (viewer.isCreative() || viewer.isSpectator() || killer == null) {
@@ -737,7 +807,10 @@ public final class DuelManager {
         particles(level, ParticleTypes.POOF, f.position().add(0, 1.0, 0), 40, 0.4, 0.8, 0.4, 0.05);
         particles(level, ParticleTypes.LARGE_SMOKE, f.position().add(0, 1.0, 0), 20, 0.3, 0.8, 0.3, 0.05);
         f.discard();
-        if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+        if (viewer != null || duel.winner >= 0) {
+            sendCutscene(duel, CutscenePacket.END, 0);
+            duel.onEnd.accept(duel.winner);
+        }
         return true;
     }
 
@@ -784,7 +857,7 @@ public final class DuelManager {
     private static void announce(ServerLevel level, DuelFighter winner, ServerPlayer viewer, boolean blueWins) {
         Component title = Component.translatable(blueWins ? "msg.rpduel.blue_wins" : "msg.rpduel.gray_wins")
                 .withStyle(blueWins ? ChatFormatting.BLUE : ChatFormatting.GRAY, ChatFormatting.BOLD);
-        Component subtitle = viewer == null ? Component.empty()
+        Component subtitle = viewer == null ? Component.translatable("msg.rpduel.fate_decided").withStyle(ChatFormatting.YELLOW)
                 : Component.translatable("msg.rpduel.chosen_by", viewer.getDisplayName()).withStyle(ChatFormatting.YELLOW);
         sound(level, winner.position(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.5F, 1.0F);
         for (ServerPlayer p : level.players()) {
@@ -815,9 +888,15 @@ public final class DuelManager {
         level.addFreshEntity(new FireworkRocketEntity(level, winner.getX() + ox, winner.getY() + 0.5, winner.getZ() + oz, rocket));
     }
 
-    private static void sendCutscene(ServerPlayer viewer, Duel duel, int phase, int extra) {
-        ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> viewer),
-                new CutscenePacket(phase, duel.blueNet, duel.grayNet, extra));
+    private static void sendCutscene(Duel duel, int phase, int extra) {
+        if (duel.server == null) return;
+        for (UUID id : duel.viewers) {
+            ServerPlayer p = duel.server.getPlayerList().getPlayer(id);
+            if (p != null) {
+                ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p),
+                        new CutscenePacket(phase, duel.blueNet, duel.grayNet, extra));
+            }
+        }
     }
 
     private static void particles(ServerLevel level, ParticleOptions type, Vec3 pos, int count,

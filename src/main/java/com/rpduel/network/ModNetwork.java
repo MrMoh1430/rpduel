@@ -9,7 +9,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 public final class ModNetwork {
     private ModNetwork() {}
 
-    private static final String VERSION = "1";
+    private static final String VERSION = "2";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RpDuel.MODID, "main"),
@@ -31,6 +31,16 @@ public final class ModNetwork {
                 .encoder(CutscenePacket::encode)
                 .decoder(CutscenePacket::new)
                 .consumerMainThread(CutscenePacket::handle)
+                .add();
+        CHANNEL.messageBuilder(StoryPacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(StoryPacket::encode)
+                .decoder(StoryPacket::new)
+                .consumerMainThread(StoryPacket::handle)
+                .add();
+        CHANNEL.messageBuilder(StoryActionPacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(StoryActionPacket::encode)
+                .decoder(StoryActionPacket::new)
+                .consumerMainThread(StoryActionPacket::handle)
                 .add();
     }
 }

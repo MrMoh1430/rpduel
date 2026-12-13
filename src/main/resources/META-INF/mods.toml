@@ -1,11 +1,12 @@
 modLoader="javafml"
 loaderVersion="[47,)"
 license="All Rights Reserved"
+logoFile="qalaa_logo.png"
 
 [[mods]]
 modId="rpduel"
 version="1.0.0"
-displayName="RP Duel"
+displayName="Qalaa Craft: War of the Shards"
 description='''
 Roleplay duel: the Blue and Gray fighters battle while you watch, then you decide who wins. Escape is not an option...
 '''

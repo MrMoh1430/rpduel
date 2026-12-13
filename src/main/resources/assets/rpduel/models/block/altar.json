@@ -1,0 +1,8 @@
+{
+  "parent": "block/cube_bottom_top",
+  "textures": {
+    "top": "rpduel:block/altar_top",
+    "side": "rpduel:block/altar_side",
+    "bottom": "rpduel:block/altar_bottom"
+  }
+}

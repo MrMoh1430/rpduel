@@ -48,7 +48,7 @@ public final class Cutscene {
 
     private static boolean active;
     private static int phase;
-    private static int blueId, grayId, winnerId;
+    private static int blueId, grayId, winnerId, targetId = -1;
     private static int tick, globalTick, missing, lastShot = -1;
     private static int flash, fadeAfter, freezeTicks, redAfter, giftTicks;
     private static boolean wasFrozen;
@@ -57,6 +57,10 @@ public final class Cutscene {
     private static Marker cam;
     private static FightMusic music;
     private static CameraType prevType;
+
+    public static boolean isActive() {
+        return active;
+    }
 
     private record Shot(Vec3 pos, Vec3 target, float fov, float roll) {}
 
@@ -74,6 +78,7 @@ public final class Cutscene {
             case CutscenePacket.END -> stop();
             case CutscenePacket.KILL -> { stop(); redAfter = 30; fadeAfter = 0; }
             case CutscenePacket.GIFT -> giftTicks = 70;
+            case CutscenePacket.TARGET -> targetId = extra;
             case CutscenePacket.HUNT -> { stopMusic(); begin(mc); phase = CutscenePacket.HUNT; tick = 0; flash = 3; }
             default -> {}
         }
@@ -90,6 +95,7 @@ public final class Cutscene {
         missing = 0;
         globalTick = 0;
         lastBlue = lastGray = null;
+        targetId = -1;
     }
 
     private static void startMusic(Minecraft mc) {
@@ -266,10 +272,18 @@ public final class Cutscene {
                     Vec3 pos = l.add(perp.scale(2.7)).add(wl.scale(0.6)).add(0, 0.45, 0);
                     return new Shot(pos, l.add(0, 1.0, 0), Mth.lerp(k, 50F, 64F), Mth.lerp(k, 12F, 0F));
                 }
-                if (t >= APPROACH) { // first-person: you watch the winner come for you
+                if (t >= APPROACH) {
                     Minecraft mc = Minecraft.getInstance();
                     LivingEntity win = fighter(winnerId);
-                    if (mc.player != null) {
+                    boolean meTarget = mc.player != null && mc.player.getId() == targetId;
+                    if (!meTarget && win != null) { // everyone else: follow him from the side
+                        Vec3 wp = win.getPosition(pt);
+                        Vec3 fwd = Vec3.directionFromRotation(0, win.getViewYRot(pt));
+                        Vec3 side = new Vec3(-fwd.z, 0, fwd.x);
+                        Vec3 pos = wp.add(side.scale(3.2)).subtract(fwd.scale(1.5)).add(0, 1.9, 0);
+                        return new Shot(pos, wp.add(fwd.scale(2.0)).add(0, 1.4, 0), 62F, 0F);
+                    }
+                    if (meTarget) { // first-person: you watch the winner come for you
                         Vec3 eye = mc.player.getEyePosition(pt);
                         Vec3 head = win != null ? win.getEyePosition(pt) : w.add(0, 1.6, 0);
                         double dist = eye.distanceTo(head);
