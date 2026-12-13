@@ -293,7 +293,7 @@ public final class DuelManager {
                 if (t == 0) { f[0].playAnim(A_DASH); f[1].playAnim(A_DASH); sound(level, duel.center, SoundEvents.PLAYER_ATTACK_SWEEP, 1F, 0.7F); }
                 if (t <= 8) {
                     float k = ease(t / 8F);
-                    s[0] = Mth.lerp(k, s0[0], -0.6); s[1] = Mth.lerp(k, s0[1], 0.6);
+                    s[0] = Mth.lerp(k, s0[0], -1.05); s[1] = Mth.lerp(k, s0[1], 1.05);
                     l[0] = Mth.lerp(k, l0[0], 0); l[1] = Mth.lerp(k, l0[1], 0);
                 }
                 if (t == 8) {
@@ -306,7 +306,7 @@ public final class DuelManager {
                 }
                 if (t > 8 && t < 26) {
                     double push = Math.sin(t * 0.9) * 0.08;
-                    s[0] = -0.6 + push; s[1] = 0.6 + push;
+                    s[0] = -1.05 + push; s[1] = 1.05 + push;
                     if (t % 4 == 0) particles(level, ParticleTypes.ELECTRIC_SPARK, midpoint(duel), 8, 0.1, 0.1, 0.1, 0.25);
                 }
                 if (t == 26) {
@@ -330,7 +330,7 @@ public final class DuelManager {
             case M_COMBO -> {
                 if (t == 0) A.playAnim(A_DASH);
                 if (t <= 4) {
-                    s[a] = Mth.lerp(ease(t / 4F), s0[a], s[d] - sg * 1.7);
+                    s[a] = Mth.lerp(ease(t / 4F), s0[a], s[d] - sg * 2.2);
                     l[a] = Mth.lerp(ease(t / 4F), l0[a], l[d]);
                 }
                 int[] strikes = {4, 16, 28};
@@ -370,11 +370,11 @@ public final class DuelManager {
                 }
                 if (t > 4 && t <= 18) {
                     float k = (t - 4) / 14F;
-                    s[a] = Mth.lerp(ease(k), s0[a], s0[d] - sg * 0.4);
+                    s[a] = Mth.lerp(ease(k), s0[a], s0[d] - sg * 0.9);
                     h[a] = Math.sin(Math.PI * k) * 2.8;
                 }
                 if (t == 12) D.playAnim(duel.dodgeSign > 0 ? A_DODGE_L : A_DODGE_R);
-                if (t > 12 && t <= 18) l[d] = Mth.lerp(ease((t - 12) / 6F), l0[d], duel.dodgeSign * 1.7);
+                if (t > 12 && t <= 18) l[d] = Mth.lerp(ease((t - 12) / 6F), l0[d], duel.dodgeSign * 2.0);
                 if (t == 18) {
                     h[a] = 0;
                     A.playAnim(A_SLAM);
@@ -395,7 +395,7 @@ public final class DuelManager {
             }
             case M_SPIN -> {
                 if (t == 0) A.playAnim(A_DASH);
-                if (t <= 6) s[a] = Mth.lerp(ease(t / 6F), s0[a], s0[d] - sg * 1.5);
+                if (t <= 6) s[a] = Mth.lerp(ease(t / 6F), s0[a], s0[d] - sg * 2.1);
                 if (t == 6) { A.playAnim(A_SPIN); D.playAnim(A_BLOCK); sound(level, A.position(), SoundEvents.PLAYER_ATTACK_SWEEP, 1F, 0.8F); }
                 if (t == 14) {
                     D.playAnim(A_HIT);
@@ -420,7 +420,7 @@ public final class DuelManager {
                 if (t <= 6) {
                     float k = ease(t / 6F);
                     double mid = (s0[0] + s0[1]) / 2;
-                    s[0] = Mth.lerp(k, s0[0], mid - 0.75); s[1] = Mth.lerp(k, s0[1], mid + 0.75);
+                    s[0] = Mth.lerp(k, s0[0], mid - 1.1); s[1] = Mth.lerp(k, s0[1], mid + 1.1);
                 }
                 for (int i = 0; i < 6; i++) {
                     int T = 6 + i * 6;
@@ -430,7 +430,7 @@ public final class DuelManager {
                         f[striker].playAnim(i / 2 % 2 == 0 ? A_SLASH : A_OVERHEAD);
                         f[1 - striker].playAnim(A_BLOCK);
                     }
-                    if (t > T && t <= T + 6) { s[0] += dirS * 0.025; s[1] += dirS * 0.025; }
+                    if (t > T && t <= T + 6) { s[0] += dirS * 0.02; s[1] += dirS * 0.02; }
                     if (t == T + 4) spark(level, midpoint(duel), 0.9F + RNG.nextFloat() * 0.6F);
                 }
                 if (t == 42) { f[0].playAnim(A_STEP); f[1].playAnim(A_STEP); duel.snap(); }
@@ -443,7 +443,7 @@ public final class DuelManager {
             }
             case M_KNOCKDOWN -> {
                 if (t == 0) A.playAnim(A_DASH);
-                if (t <= 5) s[a] = Mth.lerp(ease(t / 5F), s0[a], s0[d] - sg * 1.4);
+                if (t <= 5) s[a] = Mth.lerp(ease(t / 5F), s0[a], s0[d] - sg * 2.0);
                 if (t == 5) A.playAnim(A_THRUST);
                 if (t == 10) {
                     D.playAnim(A_FLY_BACK);
@@ -540,7 +540,7 @@ public final class DuelManager {
             }
             if (t >= 1 && t <= 9) {
                 float k = (t - 1) / 8F;
-                s[w] = Mth.lerp(ease(k), s0[w], s0[lo] - sg * 1.3);
+                s[w] = Mth.lerp(ease(k), s0[w], s0[lo] - sg * 2.0);
                 h[w] = Math.sin(Math.PI / 2 * k) * 1.7;
             }
             if (t == 5 && L != null) L.playAnim(A_BLOCK);
