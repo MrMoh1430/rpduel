@@ -61,12 +61,8 @@ public class DuelFighter extends PathfinderMob {
 
     /** Gives the fighter a sword, dyed leather armor and a coloured name tag. */
     public void equipForDuel() {
-        int color = isBlue() ? BLUE_COLOR : GRAY_COLOR;
-        this.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(isBlue() ? Items.IRON_SWORD : Items.STONE_SWORD));
-        this.setItemSlot(EquipmentSlot.HEAD, dyed(Items.LEATHER_HELMET, color));
-        this.setItemSlot(EquipmentSlot.CHEST, dyed(Items.LEATHER_CHESTPLATE, color));
-        this.setItemSlot(EquipmentSlot.LEGS, dyed(Items.LEATHER_LEGGINGS, color));
-        this.setItemSlot(EquipmentSlot.FEET, dyed(Items.LEATHER_BOOTS, color));
+        // No armor: the custom skins carry the look.
+        this.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(isBlue() ? Items.DIAMOND_SWORD : Items.NETHERITE_SWORD));
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             this.setDropChance(slot, 0.0F);
         }

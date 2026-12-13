@@ -14,5 +14,7 @@
   "msg.rpduel.already_running": "فيه معركة شغالة. اكتب /duel stop أول.",
   "cutscene.rpduel.fight": "قتال!",
   "cutscene.rpduel.decide": "القرار بيدك...",
-  "cutscene.rpduel.victory": "النصر"
+  "cutscene.rpduel.victory": "النصر",
+  "cutscene.rpduel.title": "المبارزة",
+  "cutscene.rpduel.subtitle": "واحد بس يطلع منها"
 }

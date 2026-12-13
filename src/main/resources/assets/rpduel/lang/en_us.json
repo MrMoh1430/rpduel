@@ -14,5 +14,7 @@
   "msg.rpduel.already_running": "A duel is already running. Use /duel stop first.",
   "cutscene.rpduel.fight": "FIGHT!",
   "cutscene.rpduel.decide": "The choice is yours...",
-  "cutscene.rpduel.victory": "VICTORY"
+  "cutscene.rpduel.victory": "VICTORY",
+  "cutscene.rpduel.title": "THE DUEL",
+  "cutscene.rpduel.subtitle": "Only one walks away"
 }

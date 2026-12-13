@@ -50,8 +50,10 @@ public final class DuelManager {
     public static final int CHOICE_BLUE = 0;
     public static final int CHOICE_GRAY = 1;
 
-    public static final int INTRO_TICKS = 80;
-    public static final int FINALE_TICKS = 140;
+    public static final int INTRO_TICKS = 120;
+    public static final int FINALE_TICKS = 170;
+    private static final int STRIKE_TICK = 30;
+    private static final int HIT_STOP = 10;
     private static final int CHOICE_DELAY = 45;
 
     private static final RandomSource RNG = RandomSource.create();
@@ -68,6 +70,9 @@ public final class DuelManager {
         final int durationTicks;
         int ticks;
         int moveCooldown = 10;
+        int hitStop;
+        Vec3 hitPushBlue = Vec3.ZERO;
+        Vec3 hitPushGray = Vec3.ZERO;
         boolean choiceSent;
         State state = State.INTRO;
         UUID winner;
@@ -176,10 +181,10 @@ public final class DuelManager {
 
     private static void tickIntro(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray) {
         int t = duel.ticks;
-        if (t == 2) entrance(level, blue);
-        if (t == 42) entrance(level, gray);
-        if (t == 22) blue.swing(InteractionHand.MAIN_HAND, true);
-        if (t == 62) gray.swing(InteractionHand.MAIN_HAND, true);
+        if (t == 42) entrance(level, blue);
+        if (t == 82) entrance(level, gray);
+        if (t == 62) blue.swing(InteractionHand.MAIN_HAND, true);
+        if (t == 102) gray.swing(InteractionHand.MAIN_HAND, true);
         if (t >= INTRO_TICKS) {
             for (DuelFighter f : new DuelFighter[]{blue, gray}) f.setNoAi(false);
             blue.setTarget(gray);
@@ -203,6 +208,10 @@ public final class DuelManager {
     }
 
     private static void tickFight(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray, ServerPlayer viewer) {
+        if (duel.hitStop > 0) {
+            if (--duel.hitStop == 0) releaseClash(duel, level, blue, gray);
+            return;
+        }
         if (duel.ticks < duel.durationTicks) {
             if (blue.getTarget() != gray) blue.setTarget(gray);
             if (gray.getTarget() != blue) gray.setTarget(blue);
@@ -245,16 +254,24 @@ public final class DuelManager {
         switch (move) {
             case 0 -> { // CLASH: swords meet, sparks fly, both are thrown back
                 if (dist > 3.2) { leap(level, atk, dir, dist); break; }
+                // Swords lock: freeze frame (hit-stop), then both explode apart.
                 atk.swing(InteractionHand.MAIN_HAND, true);
                 def.swing(InteractionHand.MAIN_HAND, true);
                 particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
-                particles(level, ParticleTypes.CRIT, mid, 40, 0.2, 0.2, 0.2, 0.7);
-                particles(level, ParticleTypes.ENCHANTED_HIT, mid, 25, 0.3, 0.3, 0.3, 0.5);
-                particles(level, ParticleTypes.LAVA, mid, 6, 0.1, 0.1, 0.1, 0.0);
+                particles(level, ParticleTypes.CRIT, mid, 20, 0.1, 0.1, 0.1, 0.2);
                 sound(level, mid, SoundEvents.ANVIL_LAND, 0.6F, 1.8F);
-                sound(level, mid, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.0F, 0.8F);
-                push(atk, dir.scale(-0.75).add(0, 0.3, 0));
-                push(def, dir.scale(0.75).add(0, 0.3, 0));
+                sound(level, mid, SoundEvents.WARDEN_SONIC_CHARGE, 0.8F, 1.6F);
+                Vec3 atkPush = dir.scale(-0.8).add(0, 0.32, 0);
+                Vec3 defPush = dir.scale(0.8).add(0, 0.32, 0);
+                duel.hitPushBlue = atk == blue ? atkPush : defPush;
+                duel.hitPushGray = atk == blue ? defPush : atkPush;
+                for (DuelFighter f : new DuelFighter[]{blue, gray}) {
+                    f.setTarget(null);
+                    f.getNavigation().stop();
+                    push(f, Vec3.ZERO);
+                    f.setNoAi(true);
+                }
+                duel.hitStop = HIT_STOP;
             }
             case 1 -> leap(level, atk, dir, dist);
             case 2 -> { // DODGE: defender dashes sideways, attacker swings at air
@@ -277,6 +294,23 @@ public final class DuelManager {
                 push(def, dir.scale(0.6).add(0, 0.25, 0));
             }
         }
+    }
+
+    private static void releaseClash(Duel duel, ServerLevel level, DuelFighter blue, DuelFighter gray) {
+        Vec3 mid = blue.position().add(gray.position()).scale(0.5).add(0, 1.2, 0);
+        for (DuelFighter f : new DuelFighter[]{blue, gray}) f.setNoAi(false);
+        push(blue, duel.hitPushBlue);
+        push(gray, duel.hitPushGray);
+        blue.setTarget(gray);
+        gray.setTarget(blue);
+        particles(level, ParticleTypes.FLASH, mid, 1, 0, 0, 0, 0);
+        particles(level, ParticleTypes.EXPLOSION, mid, 1, 0, 0, 0, 0);
+        particles(level, ParticleTypes.CRIT, mid, 50, 0.2, 0.2, 0.2, 0.9);
+        particles(level, ParticleTypes.ENCHANTED_HIT, mid, 30, 0.3, 0.3, 0.3, 0.6);
+        particles(level, ParticleTypes.LAVA, mid, 8, 0.1, 0.1, 0.1, 0.0);
+        sound(level, mid, SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.2F, 0.7F);
+        sound(level, mid, SoundEvents.GENERIC_EXPLODE, 0.4F, 1.6F);
+        duel.moveCooldown = 25;
     }
 
     private static void leap(ServerLevel level, DuelFighter atk, Vec3 dir, double dist) {
@@ -330,6 +364,21 @@ public final class DuelManager {
         }
 
         if (t == 7 && winner != null && loser != null) {
+            // Bullet time: freeze both mid-motion while the camera circles the moment.
+            for (DuelFighter f : new DuelFighter[]{winner, loser}) {
+                push(f, Vec3.ZERO);
+                f.setNoAi(true);
+            }
+            winner.swing(InteractionHand.MAIN_HAND, true);
+            sound(level, winner.position(), SoundEvents.WARDEN_SONIC_CHARGE, 1.5F, 0.6F);
+            sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.6F);
+        }
+        if (t == 18 && winner != null) {
+            sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.6F);
+        }
+
+        if (t == STRIKE_TICK && winner != null && loser != null) {
+            winner.setNoAi(false);
             Vec3 d = loser.position().subtract(winner.position());
             Vec3 flat = new Vec3(d.x, 0, d.z);
             Vec3 dir = flat.lengthSqr() < 1.0E-6 ? new Vec3(1, 0, 0) : flat.normalize();
@@ -355,12 +404,12 @@ public final class DuelManager {
         }
 
         if (winner != null) {
-            if (t == 30) announce(level, winner, viewer, blueWins);
-            if (t >= 30 && t % 10 == 0) {
+            if (t == 52) announce(level, winner, viewer, blueWins);
+            if (t >= 52 && t % 10 == 0) {
                 particles(level, ParticleTypes.TOTEM_OF_UNDYING, winner.position().add(0, 1.0, 0), 20, 0.4, 0.6, 0.4, 0.35);
             }
-            if (t == 30 || t == 55 || t == 80) firework(level, winner, blueWins);
-            if (t == 40 || t == 70 || t == 100) {
+            if (t == 52 || t == 75 || t == 100 || t == 125) firework(level, winner, blueWins);
+            if (t == 62 || t == 92 || t == 122) {
                 push(winner, new Vec3(0, 0.5, 0));
                 winner.swing(InteractionHand.MAIN_HAND, true);
             }

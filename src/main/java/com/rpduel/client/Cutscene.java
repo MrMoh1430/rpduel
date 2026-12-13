@@ -36,16 +36,21 @@ import net.minecraftforge.fml.common.Mod;
 public final class Cutscene {
     private Cutscene() {}
 
-    private static final int INTRO = 80;
+    private static final int INTRO = 120;
+    private static final int EST = 40; // establishing aerial shot
+    private static final int STRIKE = 30;
     private static final int SHOT = 70;
-    private static final int FINALE = 140;
+    private static final int FINALE = 170;
+    private static final net.minecraft.resources.ResourceLocation VIGNETTE =
+            new net.minecraft.resources.ResourceLocation(RpDuel.MODID, "textures/gui/vignette.png");
     private static final int[] FIGHT_ORDER = {0, 2, 1, 3, 4, 5};
 
     private static boolean active;
     private static int phase;
     private static int blueId, grayId, winnerId;
     private static int tick, globalTick, missing, lastShot = -1;
-    private static int flash, fadeAfter;
+    private static int flash, fadeAfter, freezeTicks;
+    private static boolean wasFrozen;
     private static float fov = 70F, roll;
     private static Vec3 lastBlue, lastGray;
     private static Marker cam;
@@ -92,6 +97,12 @@ public final class Cutscene {
         fadeAfter = 14;
     }
 
+    private static boolean bothFrozen() {
+        LivingEntity b = fighter(blueId), g = fighter(grayId);
+        return b instanceof net.minecraft.world.entity.Mob mb && g instanceof net.minecraft.world.entity.Mob mg
+                && mb.isNoAi() && mg.isNoAi();
+    }
+
     private static LivingEntity fighter(int id) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return null;
@@ -115,6 +126,13 @@ public final class Cutscene {
         tick++;
         globalTick++;
         if (flash > 0) flash--;
+        boolean frozen = phase == CutscenePacket.START && tick > INTRO && bothFrozen();
+        if (frozen) freezeTicks++;
+        else {
+            if (wasFrozen) flash = 4; // clash released
+            freezeTicks = 0;
+        }
+        wasFrozen = frozen;
         if (fighter(blueId) == null && fighter(grayId) == null) {
             if (++missing > 60) stop();
         } else {
@@ -164,16 +182,29 @@ public final class Cutscene {
 
         switch (phase) {
             case CutscenePacket.START -> {
+                if (t < EST) { // aerial establishing shot, descending and circling
+                    float k = ease(t / EST);
+                    double ang = base - 0.9 + k * 0.9;
+                    double r = Mth.lerp(k, 16F, 9F);
+                    Vec3 pos = mid.add(Math.cos(ang) * r, Mth.lerp(k, 15F, 3.5F), Math.sin(ang) * r);
+                    return new Shot(pos, mid.add(0, 1.0, 0), Mth.lerp(k, 75F, 62F), 0F);
+                }
                 if (t < INTRO) {
-                    boolean first = t < INTRO / 2F;
+                    float half = (INTRO - EST) / 2F;
+                    boolean first = t < EST + half;
                     Vec3 p = first ? a : b;
                     Vec3 face = first ? dir : dir.scale(-1);
                     Vec3 side = first ? perp : perp.scale(-1);
-                    float k = ease(((first ? t : t - INTRO / 2F)) / (INTRO / 2F));
+                    float k = ease(((first ? t - EST : t - EST - half)) / half);
                     Vec3 pos = p.add(face.scale(Mth.lerp(k, 2.8F, 1.6F))).add(side.scale(0.6)).add(0, Mth.lerp(k, 1.2F, 1.6F), 0);
                     return new Shot(pos, p.add(0, 1.55, 0), Mth.lerp(k, 62F, 44F), first ? -5F : 5F);
                 }
                 float u = t - INTRO;
+                if (freezeTicks > 0) { // sword clash freeze-frame: snap close and push in
+                    float k = ease(Math.min(1F, (freezeTicks + pt) / 10F));
+                    Vec3 pos = mid.add(perp.scale(Mth.lerp(k, 2.8F, 1.9F))).add(0, 1.35, 0);
+                    return new Shot(pos, mid.add(0, 1.3, 0), Mth.lerp(k, 55F, 38F), Mth.lerp(k, 0F, -8F));
+                }
                 int idx = (int) (u / SHOT);
                 if (idx != lastShot) {
                     if (lastShot >= 0) flash = 3;
@@ -183,21 +214,35 @@ public final class Cutscene {
                 return fightShot(FIGHT_ORDER[idx % FIGHT_ORDER.length], k, a, b, mid, dir, perp, base);
             }
             case CutscenePacket.STANDOFF -> {
-                float k = ease(Math.min(1F, t / 70F));
-                Vec3 pos = mid.add(perp.scale(Mth.lerp(k, 7.5F, 3.4F))).add(0, Mth.lerp(k, 2.4F, 1.5F), 0);
-                return new Shot(pos, mid.add(0, 1.45, 0), Mth.lerp(k, 72F, 48F), 0F);
+                // Dolly zoom (vertigo): camera pulls back while the lens zooms in.
+                float k = ease(Math.min(1F, t / 80F));
+                float dist = Mth.lerp(k, 3.2F, 9.0F);
+                float lens = (float) Math.toDegrees(2 * Math.atan(Math.tan(Math.toRadians(70 / 2.0)) * 3.2 / dist));
+                Vec3 pos = mid.add(perp.scale(dist)).add(0, 1.5, 0);
+                return new Shot(pos, mid.add(0, 1.45, 0), lens, 0F);
             }
             case CutscenePacket.FINALE -> {
                 boolean blueWins = winnerId == blueId;
                 Vec3 w = blueWins ? a : b;
                 Vec3 l = blueWins ? b : a;
                 Vec3 wl = blueWins ? dir : dir.scale(-1);
-                if (t < 30) {
-                    float k = ease(t / 30F);
-                    Vec3 pos = l.add(perp.scale(2.7)).add(wl.scale(0.6)).add(0, 0.45, 0);
-                    return new Shot(pos, l.add(0, 1.0, 0), Mth.lerp(k, 50F, 62F), Mth.lerp(k, 12F, 0F));
+                Vec3 wm = w.add(l).scale(0.5);
+                if (t < 7) { // the winner launches
+                    Vec3 pos = w.subtract(wl.scale(2.2)).add(perp.scale(0.8)).add(0, 0.6, 0);
+                    return new Shot(pos, w.add(0, 1.2, 0), 60F, -4F);
                 }
-                float q = Math.min(1F, (t - 30) / (FINALE - 30F));
+                if (t < STRIKE) { // bullet time: orbit the frozen moment
+                    float k = ease((t - 7) / (STRIKE - 7F));
+                    double ang = base + k * Math.PI;
+                    Vec3 pos = wm.add(Math.cos(ang) * 3.4, Mth.lerp(k, 1.0F, 2.0F), Math.sin(ang) * 3.4);
+                    return new Shot(pos, wm.add(0, 1.4, 0), Mth.lerp(k, 55F, 42F), Mth.lerp(k, 6F, -6F));
+                }
+                if (t < 52) { // the impact, low and close on the loser
+                    float k = ease((t - STRIKE) / 22F);
+                    Vec3 pos = l.add(perp.scale(2.7)).add(wl.scale(0.6)).add(0, 0.45, 0);
+                    return new Shot(pos, l.add(0, 1.0, 0), Mth.lerp(k, 50F, 64F), Mth.lerp(k, 12F, 0F));
+                }
+                float q = Math.min(1F, (t - 52) / (FINALE - 52F));
                 double ang = base + Math.PI + q * Math.PI * 0.85;
                 double r = Mth.lerp(q, 3.0F, 5.0F);
                 Vec3 pos = w.add(Math.cos(ang) * r, Mth.lerp(q, 0.7F, 2.8F), Math.sin(ang) * r);
@@ -263,11 +308,16 @@ public final class Cutscene {
             LivingEntity le = fighter(id);
             if (le != null && le.hurtTime > 0) shake = Math.max(shake, le.hurtTime / 10F);
         }
-        if (phase == CutscenePacket.FINALE && tick >= 7 && tick < 20) shake = Math.max(shake, 2.2F * (1 - (tick - 7) / 13F));
+        if (phase == CutscenePacket.FINALE && tick >= STRIKE && tick < STRIKE + 15)
+            shake = Math.max(shake, 2.4F * (1 - (tick - STRIKE) / 15F));
+        if (freezeTicks > 0 || (phase == CutscenePacket.FINALE && tick >= 7 && tick < STRIKE)) shake = 0F;
         float t = globalTick + (float) event.getPartialTick();
         float amp = shake * 1.4F;
-        event.setYaw(event.getYaw() + (float) Math.sin(t * 2.7) * amp);
-        event.setPitch(event.getPitch() + (float) Math.cos(t * 3.3) * amp);
+        // gentle handheld sway, always on
+        float swayYaw = (float) (Math.sin(t * 0.071) * 0.45 + Math.sin(t * 0.23) * 0.15);
+        float swayPitch = (float) (Math.sin(t * 0.093 + 1.3) * 0.3 + Math.sin(t * 0.31) * 0.1);
+        event.setYaw(event.getYaw() + swayYaw + (float) Math.sin(t * 2.7) * amp);
+        event.setPitch(event.getPitch() + swayPitch + (float) Math.cos(t * 3.3) * amp);
         event.setRoll(roll + (float) Math.sin(t * 4.1) * amp * 0.6F);
     }
 
@@ -324,21 +374,37 @@ public final class Cutscene {
         Font font = Minecraft.getInstance().font;
         float t = tick + pt;
 
-        // letterbox bars slide in
+        // vignette, stronger in tense moments
+        boolean tense = phase == CutscenePacket.STANDOFF || freezeTicks > 0
+                || (phase == CutscenePacket.FINALE && t >= 7 && t < STRIKE);
+        float vig = tense ? 0.95F : 0.6F;
+        com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+        g.setColor(1F, 1F, 1F, vig);
+        g.blit(VIGNETTE, 0, 0, w, h, 0, 0, 256, 256, 256, 256);
+        g.setColor(1F, 1F, 1F, 1F);
+        if (tense) g.fill(0, 0, w, h, 0x22300000);
+
+        // letterbox bars slide in (2.39:1 film ratio)
         float barK = phase == CutscenePacket.START ? ease((globalTick + pt) / 20F) : 1F;
-        int bar = (int) (h * 0.12F * barK);
+        int bar = (int) (Math.max(0, (h - w / 2.39F) / 2F) * barK);
+        bar = Math.max(bar, (int) (h * 0.1F * barK));
         g.fill(0, 0, w, bar, 0xFF000000);
         g.fill(0, h - bar, w, h, 0xFF000000);
 
         switch (phase) {
             case CutscenePacket.START -> {
-                if (t < INTRO) {
-                    boolean first = t < INTRO / 2F;
-                    float lt = first ? t : t - INTRO / 2F;
+                if (t < EST) {
+                    float a = Math.min(1F, (t - 6) / 10F) * (t > 32 ? 1 - (t - 32) / 8F : 1F);
+                    bigText(g, font, Component.translatable("cutscene.rpduel.title"), w / 2F, h / 2F - 10, 4F, 0xF2E6C8, a);
+                    bigText(g, font, Component.translatable("cutscene.rpduel.subtitle"), w / 2F, h / 2F + 22, 1.3F, 0xB0A890, a);
+                } else if (t < INTRO) {
+                    float half = (INTRO - EST) / 2F;
+                    boolean first = t < EST + half;
+                    float lt = first ? t - EST : t - EST - half;
                     nameCard(g, font, w, h, bar, first, lt);
-                    if (t > 66) {
-                        float k = ease((t - 66) / 8F);
-                        float fade = t > 76 ? 1 - (t - 76) / 4F : 1F;
+                    if (t > INTRO - 14) {
+                        float k = ease((t - (INTRO - 14)) / 8F);
+                        float fade = t > INTRO - 4 ? 1 - (t - (INTRO - 4)) / 4F : 1F;
                         bigText(g, font, Component.literal("VS"), w / 2F, h / 2F, Mth.lerp(k, 9F, 5F), 0xFFD700, fade);
                     }
                 } else {
@@ -361,10 +427,10 @@ public final class Cutscene {
                 }
             }
             case CutscenePacket.FINALE -> {
-                if (t >= 30) {
+                if (t >= 52) {
                     boolean blueWins = winnerId == blueId;
-                    float k = ease((t - 30) / 10F);
-                    float fade = Math.min(1F, (t - 30) / 6F);
+                    float k = ease((t - 52) / 10F);
+                    float fade = Math.min(1F, (t - 52) / 6F);
                     Component txt = Component.translatable(blueWins ? "msg.rpduel.blue_wins" : "msg.rpduel.gray_wins");
                     bigText(g, font, txt, w / 2F, h * 0.32F, Mth.lerp(k, 6F, 3F), blueWins ? 0x4D8BFF : 0xDADADA, fade);
                     bigText(g, font, Component.translatable("cutscene.rpduel.victory"), w / 2F, h - bar / 2F, 1.4F, 0xFFD700, fade);
