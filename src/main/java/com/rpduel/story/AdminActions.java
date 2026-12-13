@@ -72,6 +72,11 @@ public final class AdminActions {
             case "possess_player" -> { if (target != null) Possession.possessPlayer(admin, target); }
             case "possess_char" -> Possession.possessCharacter(admin, team);
             case "possess_stop" -> Possession.stop(admin);
+            case "vision" -> {
+                List<ServerPlayer> near = new ArrayList<>();
+                for (ServerPlayer p : admin.serverLevel().players()) if (p.distanceToSqr(admin) <= 96 * 96) near.add(p);
+                VisionScene.start(admin.serverLevel(), admin.position(), near);
+            }
             case "ending_music" -> StoryManager.playEndingMusic(server.getPlayerList().getPlayers());
 
             // ---------------- separation

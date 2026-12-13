@@ -53,7 +53,7 @@ public final class Cutscene {
     private static int flash, fadeAfter, freezeTicks, redAfter, giftTicks;
     private static boolean wasFrozen;
     private static float fov = 70F, roll;
-    private static Vec3 lastBlue, lastGray;
+    private static Vec3 lastBlue, lastGray, visionOrigin;
     private static Marker cam;
     private static FightMusic music;
     private static CameraType prevType;
@@ -79,6 +79,13 @@ public final class Cutscene {
             case CutscenePacket.KILL -> { stop(); redAfter = 30; fadeAfter = 0; }
             case CutscenePacket.GIFT -> giftTicks = 70;
             case CutscenePacket.TARGET -> targetId = extra;
+            case CutscenePacket.VISION -> {
+                begin(mc);
+                phase = CutscenePacket.VISION;
+                tick = 0;
+                visionOrigin = new Vec3(blue + 0.5, gray, extra + 0.5);
+                flash = 6;
+            }
             case CutscenePacket.HUNT -> { stopMusic(); begin(mc); phase = CutscenePacket.HUNT; tick = 0; flash = 3; }
             default -> {}
         }
@@ -165,7 +172,9 @@ public final class Cutscene {
             freezeTicks = 0;
         }
         wasFrozen = frozen;
-        if (fighter(blueId) == null && fighter(grayId) == null) {
+        if (phase == CutscenePacket.VISION) {
+            if (tick > 320) stop();
+        } else if (fighter(blueId) == null && fighter(grayId) == null) {
             if (++missing > 60) stop();
         } else {
             missing = 0;
@@ -199,7 +208,26 @@ public final class Cutscene {
 
     // ------------------------------------------------------------------ shots
 
+    private static Shot visionShot(float t) {
+        Vec3 c = visionOrigin;
+        if (c == null) return null;
+        if (t < 80) { // aerial dolly down the ruined avenue
+            float k = ease(t / 80F);
+            Vec3 pos = c.add(-20 + 24 * k, 17 - 5 * k, 0.5);
+            return new Shot(pos, pos.add(9, -5, 0), 70F, 0F);
+        }
+        if (t < 160) { // street level, walking among the dead
+            float k = (t - 80) / 80F;
+            Vec3 pos = c.add(-12 + 20 * k, 2.6, 1.2 + Math.sin(t * 0.08) * 0.4);
+            return new Shot(pos, pos.add(6, -0.3, Math.sin(t * 0.05) * 2.5), 76F, (float) Math.sin(t * 0.11) * 3F);
+        }
+        float k = ease((t - 160) / 80F); // crane up: the whole city in ruins
+        Vec3 pos = c.add(14, 4 + 24 * k, 12 + 8 * k);
+        return new Shot(pos, c.add(0, 5, 0), Mth.lerp(k, 70F, 62F), 0F);
+    }
+
     private static Shot computeShot(float pt) {
+        if (phase == CutscenePacket.VISION) return visionShot(tick + pt);
         LivingEntity blue = fighter(blueId);
         LivingEntity gray = fighter(grayId);
         if (blue != null) lastBlue = blue.getPosition(pt);
@@ -389,6 +417,24 @@ public final class Cutscene {
     }
 
     @SubscribeEvent
+    public static void onFogColor(ViewportEvent.ComputeFogColor event) {
+        if (active && phase == CutscenePacket.VISION) {
+            event.setRed(0.42F);
+            event.setGreen(0.26F);
+            event.setBlue(0.16F);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onFog(ViewportEvent.RenderFog event) {
+        if (active && phase == CutscenePacket.VISION) {
+            event.setNearPlaneDistance(4F);
+            event.setFarPlaneDistance(60F);
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
     public static void onFov(ViewportEvent.ComputeFov event) {
         if (active) event.setFOV(fov);
     }
@@ -445,7 +491,7 @@ public final class Cutscene {
         float t = tick + pt;
 
         // vignette, stronger in tense moments
-        boolean tense = phase == CutscenePacket.STANDOFF || freezeTicks > 0
+        boolean tense = phase == CutscenePacket.STANDOFF || freezeTicks > 0 || phase == CutscenePacket.VISION
                 || (phase == CutscenePacket.FINALE && t >= 7 && t < STRIKE)
                 || (phase == CutscenePacket.FINALE && t >= APPROACH && winnerId == grayId)
                 || phase == CutscenePacket.HUNT;
@@ -511,6 +557,20 @@ public final class Cutscene {
                     float a = Math.min(1F, (70 - giftTicks) / 8F) * Math.min(1F, giftTicks / 10F);
                     bigText(g, font, Component.translatable("msg.rpduel.gift"), w / 2F, h - bar / 2F, 1.4F, 0x7FD4FF, a);
                 }
+            }
+            case CutscenePacket.VISION -> {
+                g.fill(0, 0, w, h, 0x38401808); // burnt sepia tint
+                if ((globalTick / 3) % 7 == 0) g.fill(0, (globalTick * 37) % h, w, (globalTick * 37) % h + 1, 0x30FFFFFF); // film flicker
+                if (t > 10 && t < 70) {
+                    float a = Math.min(1F, (t - 10) / 10F) * Math.min(1F, (70 - t) / 10F);
+                    bigText(g, font, Component.translatable("cutscene.rpduel.vision_title"), w / 2F, h - bar / 2F, 1.6F, 0xE8B874, a);
+                }
+                if (t > 175 && t < 236) {
+                    float k = ease((t - 175) / 12F);
+                    float a = Math.min(1F, (t - 175) / 8F) * Math.min(1F, (236 - t) / 8F);
+                    bigText(g, font, Component.translatable("cutscene.rpduel.vision_word"), w / 2F, h / 2F, Mth.lerp(k, 7F, 4.5F), 0xE5484D, a);
+                }
+                if (t > 226) g.fill(0, 0, w, h, alpha(Math.min(1F, (t - 226) / 14F)));
             }
             default -> {}
         }

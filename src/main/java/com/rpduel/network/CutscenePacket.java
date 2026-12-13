@@ -16,6 +16,7 @@ public class CutscenePacket {
     public static final int KILL = 4;
     public static final int GIFT = 5;
     public static final int HUNT = 6;
+    public static final int VISION = 8; // blue/gray/extra = x/y/z of the vision scene
     public static final int TARGET = 7; // extra = entity id of the player the winner walks to
 
     private final int phase;

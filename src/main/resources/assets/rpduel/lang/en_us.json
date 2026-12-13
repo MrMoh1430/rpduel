@@ -202,5 +202,8 @@
   "admin.rpduel.s.possess_blue": "Possess the Unknown",
   "admin.rpduel.s.possess_gray": "Possess the Fortified",
   "admin.rpduel.s.possess_stop": "End possession",
-  "admin.rpduel.s.ending_music": "Play ending song"
+  "admin.rpduel.s.ending_music": "Play ending song",
+  "cutscene.rpduel.vision_title": "Vision: The Future",
+  "cutscene.rpduel.vision_word": "RUIN",
+  "admin.rpduel.s.vision": "Vision of the future"
 }

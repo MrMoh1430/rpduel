@@ -209,6 +209,7 @@ public final class Possession {
             p.sendSystemMessage(line);
         }
         StoryManager.narrateText(near, name.getString() + ": " + msg);
+        if (VisionScene.isTrigger(msg)) VisionScene.start(sender.serverLevel(), e.position(), near);
     }
 
     // ------------------------------------------------------------------ the puppet can't act

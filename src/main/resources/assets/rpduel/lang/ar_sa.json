@@ -202,5 +202,8 @@
   "admin.rpduel.s.possess_blue": "تقمّص المجهول",
   "admin.rpduel.s.possess_gray": "تقمّص المحصن",
   "admin.rpduel.s.possess_stop": "إنهاء التقمّص",
-  "admin.rpduel.s.ending_music": "شغّل أغنية النهاية"
+  "admin.rpduel.s.ending_music": "شغّل أغنية النهاية",
+  "cutscene.rpduel.vision_title": "رؤية: المستقبل",
+  "cutscene.rpduel.vision_word": "دمار",
+  "admin.rpduel.s.vision": "رؤية المستقبل"
 }

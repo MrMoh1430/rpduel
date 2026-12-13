@@ -166,6 +166,7 @@ public class AdminScreen extends Screen {
         btn(x2, y, w, Component.translatable("admin.rpduel.s.possess_gray").withStyle(ChatFormatting.LIGHT_PURPLE), b -> act("possess_char", t -> t.putInt("t", 1)));
         btn(x3, y, w, "admin.rpduel.s.possess_stop", b -> act("possess_stop", t -> {}));
         y += 24;
+        btn(x1, y, w, Component.translatable("admin.rpduel.s.vision").withStyle(ChatFormatting.RED), b -> act("vision", t -> {}));
         btn(x3, y, w, Component.translatable(confirmReset ? "admin.rpduel.s.reset_confirm" : "admin.rpduel.s.reset")
                 .withStyle(ChatFormatting.RED), b -> {
             if (confirmReset) { confirmReset = false; act("reset", t -> {}); }
