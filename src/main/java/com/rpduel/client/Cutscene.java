@@ -39,6 +39,7 @@ public final class Cutscene {
     private static final int INTRO = 120;
     private static final int EST = 40; // establishing aerial shot
     private static final int STRIKE = 30;
+    private static final int APPROACH = 76;
     private static final int SHOT = 70;
     private static final int FINALE = 170;
     private static final net.minecraft.resources.ResourceLocation VIGNETTE =
@@ -49,11 +50,12 @@ public final class Cutscene {
     private static int phase;
     private static int blueId, grayId, winnerId;
     private static int tick, globalTick, missing, lastShot = -1;
-    private static int flash, fadeAfter, freezeTicks;
+    private static int flash, fadeAfter, freezeTicks, redAfter, giftTicks;
     private static boolean wasFrozen;
     private static float fov = 70F, roll;
     private static Vec3 lastBlue, lastGray;
     private static Marker cam;
+    private static FightMusic music;
     private static CameraType prevType;
 
     private record Shot(Vec3 pos, Vec3 target, float fov, float roll) {}
@@ -67,9 +69,11 @@ public final class Cutscene {
         grayId = gray;
         switch (ph) {
             case CutscenePacket.START -> { begin(mc); phase = CutscenePacket.START; tick = 0; lastShot = -1; }
-            case CutscenePacket.STANDOFF -> { begin(mc); phase = CutscenePacket.STANDOFF; tick = 0; flash = 3; }
+            case CutscenePacket.STANDOFF -> { stopMusic(); begin(mc); phase = CutscenePacket.STANDOFF; tick = 0; flash = 3; }
             case CutscenePacket.FINALE -> { begin(mc); phase = CutscenePacket.FINALE; tick = 0; winnerId = extra; flash = 5; }
             case CutscenePacket.END -> stop();
+            case CutscenePacket.KILL -> { stop(); redAfter = 30; fadeAfter = 0; }
+            case CutscenePacket.GIFT -> giftTicks = 70;
             default -> {}
         }
     }
@@ -87,7 +91,22 @@ public final class Cutscene {
         lastBlue = lastGray = null;
     }
 
+    private static void startMusic(Minecraft mc) {
+        stopMusic();
+        mc.getMusicManager().stopPlaying();
+        music = new FightMusic();
+        mc.getSoundManager().play(music);
+    }
+
+    private static void stopMusic() {
+        if (music != null) {
+            music.fadeOut();
+            music = null;
+        }
+    }
+
     public static void stop() {
+        stopMusic();
         if (!active) return;
         active = false;
         Minecraft mc = Minecraft.getInstance();
@@ -116,6 +135,8 @@ public final class Cutscene {
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         if (fadeAfter > 0) fadeAfter--;
+        if (redAfter > 0) redAfter--;
+        if (giftTicks > 0) giftTicks--;
         if (!active) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || cam == null || cam.level() != mc.level) {
@@ -138,7 +159,9 @@ public final class Cutscene {
         } else {
             missing = 0;
         }
-        if (phase == CutscenePacket.FINALE && tick > FINALE + 20) stop();
+        if (phase == CutscenePacket.START && tick == INTRO) startMusic(mc);
+        if (phase == CutscenePacket.FINALE && tick == APPROACH) flash = 4;
+        if (phase == CutscenePacket.FINALE && tick > 1000) stop();
     }
 
     @SubscribeEvent
@@ -242,7 +265,18 @@ public final class Cutscene {
                     Vec3 pos = l.add(perp.scale(2.7)).add(wl.scale(0.6)).add(0, 0.45, 0);
                     return new Shot(pos, l.add(0, 1.0, 0), Mth.lerp(k, 50F, 64F), Mth.lerp(k, 12F, 0F));
                 }
-                float q = Math.min(1F, (t - 52) / (FINALE - 52F));
+                if (t >= APPROACH) { // first-person: you watch the winner come for you
+                    Minecraft mc = Minecraft.getInstance();
+                    LivingEntity win = fighter(winnerId);
+                    if (mc.player != null) {
+                        Vec3 eye = mc.player.getEyePosition(pt);
+                        Vec3 head = win != null ? win.getEyePosition(pt) : w.add(0, 1.6, 0);
+                        double dist = eye.distanceTo(head);
+                        float lens = (float) Mth.clamp(40 + dist * 2.5, 42, 70);
+                        return new Shot(eye, head, lens, blueWins ? 0F : 2F);
+                    }
+                }
+                float q = Math.min(1F, (t - 52) / (APPROACH - 52F));
                 double ang = base + Math.PI + q * Math.PI * 0.85;
                 double r = Mth.lerp(q, 3.0F, 5.0F);
                 Vec3 pos = w.add(Math.cos(ang) * r, Mth.lerp(q, 0.7F, 2.8F), Math.sin(ang) * r);
@@ -353,6 +387,8 @@ public final class Cutscene {
 
     @SubscribeEvent
     public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        if (music != null) Minecraft.getInstance().getSoundManager().stop(music);
+        music = null;
         active = false;
         cam = null;
         if (prevType != null) Minecraft.getInstance().options.setCameraType(prevType);
@@ -368,6 +404,7 @@ public final class Cutscene {
         float pt = event.getPartialTick();
 
         if (!active) {
+            if (redAfter > 0) g.fill(0, 0, w, h, (Mth.clamp((int) (redAfter / 30F * 230), 0, 255) << 24) | 0x8B0000);
             if (fadeAfter > 0) g.fill(0, 0, w, h, alpha(fadeAfter / 14F));
             return;
         }
@@ -376,7 +413,8 @@ public final class Cutscene {
 
         // vignette, stronger in tense moments
         boolean tense = phase == CutscenePacket.STANDOFF || freezeTicks > 0
-                || (phase == CutscenePacket.FINALE && t >= 7 && t < STRIKE);
+                || (phase == CutscenePacket.FINALE && t >= 7 && t < STRIKE)
+                || (phase == CutscenePacket.FINALE && t >= APPROACH && winnerId == grayId);
         float vig = tense ? 0.95F : 0.6F;
         com.mojang.blaze3d.systems.RenderSystem.enableBlend();
         g.setColor(1F, 1F, 1F, vig);
@@ -427,15 +465,18 @@ public final class Cutscene {
                 }
             }
             case CutscenePacket.FINALE -> {
-                if (t >= 52) {
+                if (t >= 52 && t < APPROACH) {
                     boolean blueWins = winnerId == blueId;
                     float k = ease((t - 52) / 10F);
-                    float fade = Math.min(1F, (t - 52) / 6F);
+                    float fade = Math.min(1F, (t - 52) / 6F) * Math.min(1F, (APPROACH - t) / 6F);
                     Component txt = Component.translatable(blueWins ? "msg.rpduel.blue_wins" : "msg.rpduel.gray_wins");
                     bigText(g, font, txt, w / 2F, h * 0.32F, Mth.lerp(k, 6F, 3F), blueWins ? 0x4D8BFF : 0xDADADA, fade);
                     bigText(g, font, Component.translatable("cutscene.rpduel.victory"), w / 2F, h - bar / 2F, 1.4F, 0xFFD700, fade);
                 }
-                if (t > FINALE - 16) g.fill(0, 0, w, h, alpha(Math.min(1F, (t - (FINALE - 16)) / 16F)));
+                if (giftTicks > 0) {
+                    float a = Math.min(1F, (70 - giftTicks) / 8F) * Math.min(1F, giftTicks / 10F);
+                    bigText(g, font, Component.translatable("msg.rpduel.gift"), w / 2F, h - bar / 2F, 1.4F, 0x7FD4FF, a);
+                }
             }
             default -> {}
         }

@@ -1,13 +1,13 @@
 {
-  "entity.rpduel.blue_fighter": "المحارب الأزرق",
-  "entity.rpduel.gray_fighter": "المحارب الرمادي",
+  "entity.rpduel.blue_fighter": "المجهول",
+  "entity.rpduel.gray_fighter": "المحصن",
   "screen.rpduel.choose": "مين يفوز؟",
   "screen.rpduel.no_escape": "ما فيه هروب...",
-  "button.rpduel.blue": "الأزرق",
-  "button.rpduel.gray": "الرمادي",
+  "button.rpduel.blue": "المجهول",
+  "button.rpduel.gray": "المحصن",
   "button.rpduel.escape": "هروب",
-  "msg.rpduel.blue_wins": "فاز المحارب الأزرق!",
-  "msg.rpduel.gray_wins": "فاز المحارب الرمادي!",
+  "msg.rpduel.blue_wins": "فاز المجهول!",
+  "msg.rpduel.gray_wins": "فاز المحصن!",
   "msg.rpduel.chosen_by": "القرار كان بيد %s",
   "msg.rpduel.started": "بدأت المعركة! بعد %s ثانية بتختار مين يفوز.",
   "msg.rpduel.stopped": "تم إيقاف المعركة.",
@@ -16,5 +16,7 @@
   "cutscene.rpduel.decide": "القرار بيدك...",
   "cutscene.rpduel.victory": "النصر",
   "cutscene.rpduel.title": "المبارزة",
-  "cutscene.rpduel.subtitle": "واحد بس يطلع منها"
+  "cutscene.rpduel.subtitle": "واحد بس يطلع منها",
+  "msg.rpduel.gift": "المجهول أعطاك سيفه... ومشى",
+  "item.rpduel.blue_sword": "سيف المجهول"
 }

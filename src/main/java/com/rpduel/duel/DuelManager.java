@@ -30,6 +30,7 @@ import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.projectile.FireworkRocketEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.PacketDistributor;
@@ -54,6 +55,7 @@ public final class DuelManager {
     public static final int FINALE_TICKS = 170;
     private static final int STRIKE_TICK = 30;
     private static final int HIT_STOP = 10;
+    private static final int APPROACH_TICK = 76;
     private static final int CHOICE_DELAY = 45;
 
     private static final RandomSource RNG = RandomSource.create();
@@ -71,6 +73,8 @@ public final class DuelManager {
         int ticks;
         int moveCooldown = 10;
         int hitStop;
+        int arrived = -1;
+        boolean leaving;
         Vec3 hitPushBlue = Vec3.ZERO;
         Vec3 hitPushGray = Vec3.ZERO;
         boolean choiceSent;
@@ -403,28 +407,105 @@ public final class DuelManager {
             }
         }
 
-        if (winner != null) {
-            if (t == 52) announce(level, winner, viewer, blueWins);
-            if (t >= 52 && t % 10 == 0) {
-                particles(level, ParticleTypes.TOTEM_OF_UNDYING, winner.position().add(0, 1.0, 0), 20, 0.4, 0.6, 0.4, 0.35);
+        if (winner == null) {
+            if (t >= STRIKE_TICK + 40) {
+                if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+                return true;
             }
-            if (t == 52 || t == 75 || t == 100 || t == 125) firework(level, winner, blueWins);
-            if (t == 62 || t == 92 || t == 122) {
-                push(winner, new Vec3(0, 0.5, 0));
-                winner.swing(InteractionHand.MAIN_HAND, true);
-            }
+            return false;
         }
 
-        if (t >= FINALE_TICKS) {
-            if (winner != null) {
-                particles(level, ParticleTypes.POOF, winner.position().add(0, 1.0, 0), 40, 0.4, 0.8, 0.4, 0.05);
-                particles(level, ParticleTypes.END_ROD, winner.position().add(0, 1.0, 0), 30, 0.3, 0.8, 0.3, 0.1);
-                winner.discard();
-            }
-            if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
-            return true;
+        // Short celebration after the kill.
+        if (t == 52) announce(level, winner, viewer, blueWins);
+        if (t >= 52 && t < APPROACH_TICK && t % 10 == 0) {
+            particles(level, ParticleTypes.TOTEM_OF_UNDYING, winner.position().add(0, 1.0, 0), 20, 0.4, 0.6, 0.4, 0.35);
         }
-        return false;
+        if (t == 52 || t == 64) firework(level, winner, blueWins);
+        if (t == 60) {
+            push(winner, new Vec3(0, 0.5, 0));
+            winner.swing(InteractionHand.MAIN_HAND, true);
+        }
+
+        // Then the winner turns and walks toward the viewer...
+        if (t >= APPROACH_TICK && duel.arrived < 0) {
+            if (viewer == null || viewer.level() != level || !viewer.isAlive()) {
+                return vanish(duel, level, winner, viewer);
+            }
+            if (t == APPROACH_TICK && !blueWins) {
+                sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.5F);
+            }
+            if ((t - APPROACH_TICK) % 10 == 0) winner.getNavigation().moveTo(viewer, blueWins ? 0.8 : 0.65);
+            winner.getLookControl().setLookAt(viewer, 30F, 30F);
+            if (!blueWins && t % 20 == 0) sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.0F, 0.5F);
+            if (winner.distanceTo(viewer) < 2.4F || t > APPROACH_TICK + 240) {
+                winner.getNavigation().stop();
+                duel.arrived = t;
+            }
+            return false;
+        }
+
+        if (duel.arrived >= 0) {
+            int a = t - duel.arrived;
+            if (viewer == null || !viewer.isAlive()) return vanish(duel, level, winner, viewer);
+            if (!duel.leaving) {
+                winner.getLookControl().setLookAt(viewer, 30F, 30F);
+                face(winner, viewer);
+            }
+            if (blueWins) {
+                // TWIST (good): he hands you his sword and leaves.
+                if (a == 12) {
+                    winner.swing(InteractionHand.MAIN_HAND, true);
+                    ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+                    sword.enchant(Enchantments.SHARPNESS, 5);
+                    sword.enchant(Enchantments.UNBREAKING, 3);
+                    sword.setHoverName(Component.translatable("item.rpduel.blue_sword")
+                            .withStyle(ChatFormatting.BLUE, ChatFormatting.BOLD));
+                    winner.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+                    if (!viewer.getInventory().add(sword)) viewer.drop(sword, false);
+                    sound(level, viewer.position(), SoundEvents.ITEM_PICKUP, 1.0F, 0.8F);
+                    sound(level, viewer.position(), SoundEvents.PLAYER_LEVELUP, 1.0F, 1.2F);
+                    particles(level, ParticleTypes.HAPPY_VILLAGER, viewer.position().add(0, 1.0, 0), 20, 0.4, 0.5, 0.4, 0.1);
+                    sendCutscene(viewer, duel, CutscenePacket.GIFT, 0);
+                    viewer.sendSystemMessage(Component.translatable("msg.rpduel.gift").withStyle(ChatFormatting.AQUA));
+                }
+                if (a == 45) {
+                    duel.leaving = true;
+                    Vec3 away = winner.position().subtract(viewer.position()).multiply(1, 0, 1);
+                    away = away.lengthSqr() < 1.0E-4 ? new Vec3(1, 0, 0) : away.normalize();
+                    Vec3 target = winner.position().add(away.scale(14));
+                    winner.getNavigation().moveTo(target.x, target.y, target.z, 0.8);
+                }
+                if (a >= 130) return vanish(duel, level, winner, viewer);
+            } else {
+                // TWIST (bad): the gray fighter came for you.
+                if (a == 1) sound(level, winner.position(), SoundEvents.WARDEN_HEARTBEAT, 2.5F, 0.5F);
+                if (a == 16) {
+                    sound(level, winner.position(), SoundEvents.WARDEN_SONIC_CHARGE, 1.5F, 0.7F);
+                    winner.swing(InteractionHand.MAIN_HAND, true);
+                }
+                if (a == 34) {
+                    winner.swing(InteractionHand.MAIN_HAND, true);
+                    sendCutscene(viewer, duel, CutscenePacket.KILL, 0);
+                    sound(level, viewer.position(), SoundEvents.PLAYER_ATTACK_CRIT, 1.5F, 0.6F);
+                    particles(level, ParticleTypes.CRIT, viewer.position().add(0, 1.2, 0), 40, 0.3, 0.4, 0.3, 0.6);
+                    if (viewer.isCreative() || viewer.isSpectator()) {
+                        viewer.hurt(level.damageSources().genericKill(), Float.MAX_VALUE);
+                    } else {
+                        viewer.hurt(level.damageSources().mobAttack(winner), 1000.0F);
+                    }
+                }
+                if (a >= 60) return vanish(duel, level, winner, viewer);
+            }
+        }
+        return t > 900 && vanish(duel, level, winner, viewer);
+    }
+
+    private static boolean vanish(Duel duel, ServerLevel level, DuelFighter winner, ServerPlayer viewer) {
+        particles(level, ParticleTypes.POOF, winner.position().add(0, 1.0, 0), 40, 0.4, 0.8, 0.4, 0.05);
+        particles(level, ParticleTypes.LARGE_SMOKE, winner.position().add(0, 1.0, 0), 20, 0.3, 0.8, 0.3, 0.05);
+        winner.discard();
+        if (viewer != null) sendCutscene(viewer, duel, CutscenePacket.END, 0);
+        return true;
     }
 
     private static void announce(ServerLevel level, DuelFighter winner, ServerPlayer viewer, boolean blueWins) {

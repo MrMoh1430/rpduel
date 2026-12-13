@@ -1,13 +1,13 @@
 {
-  "entity.rpduel.blue_fighter": "Blue Fighter",
-  "entity.rpduel.gray_fighter": "Gray Fighter",
+  "entity.rpduel.blue_fighter": "The Unknown",
+  "entity.rpduel.gray_fighter": "The Fortified",
   "screen.rpduel.choose": "Who wins?",
   "screen.rpduel.no_escape": "There is no escape...",
-  "button.rpduel.blue": "Blue",
-  "button.rpduel.gray": "Gray",
+  "button.rpduel.blue": "The Unknown",
+  "button.rpduel.gray": "The Fortified",
   "button.rpduel.escape": "Escape",
-  "msg.rpduel.blue_wins": "The Blue Fighter wins!",
-  "msg.rpduel.gray_wins": "The Gray Fighter wins!",
+  "msg.rpduel.blue_wins": "The Unknown wins!",
+  "msg.rpduel.gray_wins": "The Fortified wins!",
   "msg.rpduel.chosen_by": "Decided by %s",
   "msg.rpduel.started": "The duel has begun! In %s seconds you choose the winner.",
   "msg.rpduel.stopped": "Duel stopped.",
@@ -16,5 +16,7 @@
   "cutscene.rpduel.decide": "The choice is yours...",
   "cutscene.rpduel.victory": "VICTORY",
   "cutscene.rpduel.title": "THE DUEL",
-  "cutscene.rpduel.subtitle": "Only one walks away"
+  "cutscene.rpduel.subtitle": "Only one walks away",
+  "msg.rpduel.gift": "The Unknown handed you his sword... and walked away",
+  "item.rpduel.blue_sword": "Sword of the Unknown"
 }

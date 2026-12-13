@@ -47,10 +47,19 @@ public class ChoiceScreen extends Screen {
         }
     }
 
+    private int escapeTicks;
+
+    /** No jumpscare: the screen just shakes, a door slams shut and you're told there is no escape. */
     private void escape() {
+        escapeTicks = 40;
         if (this.minecraft != null) {
-            this.minecraft.setScreen(new SkullScreen(this));
+            this.minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.IRON_DOOR_CLOSE, 0.6F, 1.0F));
         }
+    }
+
+    @Override
+    public void tick() {
+        if (escapeTicks > 0) escapeTicks--;
     }
 
     @Override
@@ -63,7 +72,19 @@ public class ChoiceScreen extends Screen {
         g.pose().scale(2.0F, 2.0F, 1.0F);
         g.drawCenteredString(this.font, this.title.copy().withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), 0, 0, 0xFFFFFF);
         g.pose().popPose();
+        int shake = escapeTicks > 28 ? (int) (Math.sin((escapeTicks - partialTick) * 2.5) * 6) : 0;
+        g.pose().pushPose();
+        g.pose().translate(shake, 0, 0);
         super.render(g, mouseX, mouseY, partialTick);
+        g.pose().popPose();
+        if (escapeTicks > 0) {
+            int a = Math.min(255, escapeTicks * 12);
+            g.pose().pushPose();
+            g.pose().translate(this.width / 2.0F, y - 46, 0);
+            g.pose().scale(1.5F, 1.5F, 1.0F);
+            g.drawCenteredString(this.font, Component.translatable("screen.rpduel.no_escape"), 0, 0, (Math.max(5, a) << 24) | 0xFF4040);
+            g.pose().popPose();
+        }
     }
 
     @Override

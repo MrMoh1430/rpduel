@@ -1,0 +1,7 @@
+{
+  "fight_music": {
+    "sounds": [
+      { "name": "rpduel:fight_music", "stream": true }
+    ]
+  }
+}

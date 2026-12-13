@@ -13,6 +13,8 @@ public class CutscenePacket {
     public static final int STANDOFF = 1;
     public static final int FINALE = 2;  // extra = winner entity id
     public static final int END = 3;
+    public static final int KILL = 4;
+    public static final int GIFT = 5;
 
     private final int phase;
     private final int blueId;
